@@ -8,6 +8,7 @@ class Dram {
 private:
     std::array<PCB, 16> PCBList{};
 
+
 public:
     // 槽位地址在 Dram 生命周期内保持稳定，调用方不可改变表的大小。
     std::span<PCB> getPCBList() { return PCBList; }

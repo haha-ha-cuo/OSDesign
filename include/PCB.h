@@ -2,7 +2,6 @@
 #define OSDESIGN_PCB_H
 
 #include "FCB.h"
-#include "IO.h"
 #include <cstddef>
 #include <fstream>
 #include <string>
@@ -28,9 +27,9 @@ public:
     std::string incident;
     std::vector<PCB*> childrens;
     FCB* fcb = nullptr;
-    IO* io = nullptr;
     PCB* next = nullptr;
     Process* process = nullptr;
+    bool IOtag = false;
 };
 
 #endif //OSDESIGN_PCB_H

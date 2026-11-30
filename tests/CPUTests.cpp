@@ -1,10 +1,60 @@
 #include "CPU.h"
+#include "Core.h"
+#include "Dispatcher.h"
 
 #include <iostream>
 #include <stdexcept>
 
+void testDispatcherSwitching() {
+    CPU cpu;
+    Dispatcher dispatcher;
+    cpu.contextShifter();
+    if (cpu.pcb != nullptr || cpu.execute({Instruction::COMPUTE, 1}) != CPU::ERROR) {
+        throw std::runtime_error("空调度队列应使 CPU 保持空闲");
+    }
+
+    PCB first;
+    PCB second;
+    Process firstProcess;
+    Process secondProcess;
+    firstProcess.pcb = &first;
+    secondProcess.pcb = &second;
+    first.state = PCB::READY;
+    second.state = PCB::READY;
+    dispatcher.addProcess(firstProcess);
+    dispatcher.addProcess(secondProcess);
+
+    cpu.contextShifter();
+    if (cpu.pcb != &first || first.state != PCB::RUNNING ||
+        cpu.execute({Instruction::COMPUTE, 3}) != CPU::CONTINUE) {
+        throw std::runtime_error("未从调度器取出首个进程执行");
+    }
+    cpu.contextShifter();
+    if (cpu.pcb != &second || second.state != PCB::RUNNING || first.state != PCB::READY) {
+        throw std::runtime_error("切换未遵循调度器顺序或未保存原进程状态");
+    }
+
+    dispatcher.addProcess(firstProcess);
+    cpu.execute({Instruction::IO, 2});
+    cpu.contextShifter();
+    if (cpu.pcb != &first || first.state != PCB::RUNNING || second.state != PCB::BLOCK ||
+        first.instructionRemainingTicks != 2 || first.CPUTime != 1 ||
+        cpu.execute({Instruction::COMPUTE, 3}) != CPU::CONTINUE ||
+        first.instructionRemainingTicks != 1) {
+        throw std::runtime_error("调度后丢失计算进度或错误唤醒阻塞进程");
+    }
+    cpu.execute({Instruction::COMPUTE, 3});
+    cpu.execute({Instruction::Exit, 0});
+    cpu.contextShifter();
+    if (cpu.pcb != nullptr || first.state != PCB::END) {
+        throw std::runtime_error("进程结束后空队列应使 CPU 空闲并保留结束状态");
+    }
+    Core::blockedProcesses = {};
+}
+
 int main() {
     try {
+        testDispatcherSwitching();
         CPU cpu;
         if (cpu.execute({Instruction::COMPUTE, 1}) != CPU::ERROR) {
             throw std::runtime_error("空闲 CPU 不应执行指令");
@@ -43,19 +93,24 @@ int main() {
             throw std::runtime_error("计算指令完成后未正确推进");
         }
 
-        // 即使已关联设备，发起异步请求仍需等待完成。
-        IO device;
-        first.io = &device;
+        // 发起异步请求后，阻塞进程只能提交一次请求。
         if (cpu.execute({Instruction::IO, 4}) != CPU::IO || first.state != PCB::BLOCK ||
-            first.ioRemainingTicks != 4 || first.programCounter != 2 || first.CPUTime != 3) {
+            first.ioRemainingTicks != 4 || first.programCounter != 2 || first.CPUTime != 3 ||
+            !first.IOtag || Core::blockedProcesses.size() != 1 ||
+            Core::blockedProcesses.front() != &first) {
             throw std::runtime_error("I/O 请求未正确阻塞或错误消耗 CPU 时间");
         }
-        if (cpu.execute({Instruction::IO, 4}) != CPU::ERROR || first.programCounter != 2) {
+        if (cpu.execute({Instruction::IO, 4}) != CPU::ERROR || first.programCounter != 2 ||
+            Core::blockedProcesses.size() != 1) {
             throw std::runtime_error("阻塞期间重复提交请求");
         }
 
         // 模拟设备完成、内核唤醒并重新调度。
+        Core::blockedProcesses.pop();
+        first.IOtag = false;
         first.ioRemainingTicks = 0;
+        Core::blockedProcesses.pop();
+        first.IOtag = false;
         first.state = PCB::RUNNING;
         if (cpu.execute({Instruction::Yield, 0}) != CPU::YIELDED || first.state != PCB::READY ||
             first.programCounter != 3) {

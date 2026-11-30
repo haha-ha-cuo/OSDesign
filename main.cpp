@@ -1,57 +1,120 @@
 #include "CLOCK.h"
 #include "CPU.h"
 #include "Core.h"
+#include "Dispatcher.h"
 #include "Process.h"
 
+#include <array>
 #include <iostream>
+#include <vector>
 
-int main(int argc, char* argv[]) {
-    if (argc != 2) {
-        std::cerr << "用法：OSDesign <指令文件路径>\n";
-        return 1;
-    }
+int main() {
+    const std::array programFiles{
+        OSDESIGN_EXAMPLES_DIR "/fcfs_cpu.txt",   OSDESIGN_EXAMPLES_DIR "/fcfs_io.txt",
+        OSDESIGN_EXAMPLES_DIR "/fcfs_read.txt",  OSDESIGN_EXAMPLES_DIR "/fcfs_yield.txt",
+        OSDESIGN_EXAMPLES_DIR "/fcfs_mixed.txt",
+    };
 
     Core core;
     CPU cpu;
-    Process process;
-    PCB* pcb = nullptr;
+    // 一次分配所有 Process，保证 PCB 绑定的地址在模拟期间稳定。
+    std::vector<Process> processes(programFiles.size());
     CLOCK::t = 0;
 
-    if (core.createProcess(pcb) != Core::SUCCESS) {
-        std::cerr << "创建失败：没有空白 PCB\n";
-        return 1;
+    for (std::size_t i = 0; i < programFiles.size(); ++i) {
+        Process& process = processes[i];
+        if (core.createProcess(process.pcb) != Core::SUCCESS) {
+            std::cerr << "创建失败：没有空白 PCB\n";
+            return 1;
+        }
+        PCB* pcb = process.pcb;
+        pcb->process = &process;
+        pcb->name = programFiles[i];
+        if (core.loadfile(&process, programFiles[i]) != Core::SUCCESS) {
+            std::cerr << "加载失败：" << programFiles[i] << '\n';
+            return 1;
+        }
+        core.setProcessReady(pcb);
+        std::cout << "[t=0 PID=" << pcb->pid << "] CREATING → READY file=" << pcb->name
+                  << " instructions=" << process.programs.size() << '\n';
     }
-    pcb->process = &process;
-    process.pcb = pcb;
-    pcb->name = "process-demo";
-    std::cout << "[t=0 PID=" << pcb->pid << "] BLANK → CREATING：分配主存 PCB，绑定 Process\n";
 
-    if (core.loadfile(&process, argv[1]) != Core::SUCCESS) {
-        std::cerr << "加载失败：文件不可读、为空或指令格式错误\n";
-        return 1;
-    }
-    if (process.programs.front().type != Instruction::COMPUTE) {
-        std::cerr << "此演示要求第一条指令为 COMPUTE\n";
-        return 1;
-    }
-    pcb->state = PCB::READY;
-    std::cout << "[t=0 PID=" << pcb->pid << "] CREATING → READY：已载入 " << process.programs.size()
-              << " 条指令\n";
+    // CPU 与单个 I/O 设备并行，每个全局 tick 仅服务一次队首请求。
+    auto advanceClock = [&]() {
+        CLOCK::tick(1);
+        if (!Core::blockedProcesses.empty()) {
+            PCB* blocked = Core::blockedProcesses.front();
+            core.processBlocked();
+            std::cout << "[t=" << CLOCK::t << " PID=" << blocked->pid
+                      << "] IO_SERVICE remaining=" << blocked->ioRemainingTicks << '\n';
+            if (blocked->state == PCB::READY) {
+                std::cout << "[t=" << CLOCK::t << " PID=" << blocked->pid << "] BLOCK → READY\n";
+            }
+        }
+    };
 
-    pcb->state = PCB::RUNNING;
-    cpu.pcb = pcb;
-    std::cout << "[t=0 PID=" << pcb->pid << "] READY → RUNNING：调度到 CPU\n";
+    std::size_t finished = 0;
+    int idleTicks = 0;
+    while (finished < processes.size()) {
+        if (cpu.pcb == nullptr) {
+            cpu.contextShifter();
+            if (cpu.pcb != nullptr) {
+                std::cout << "[t=" << CLOCK::t << " PID=" << cpu.pcb->pid << "] READY → RUNNING\n";
+            }
+        }
+        if (cpu.pcb == nullptr) {
+            std::cout << "[t=" << CLOCK::t << "] IDLE\n";
+            ++idleTicks;
+            advanceClock();
+            continue;
+        }
 
-    // 演示只执行一个计算 tick，保留 RUNNING 状态及剩余进度供观察。
-    const auto instruction = pcb->process->programs[pcb->programCounter];
-    if (cpu.execute(instruction) != CPU::CONTINUE) {
-        std::cerr << "执行失败：CPU 拒绝计算指令\n";
-        return 1;
+        PCB* pcb = cpu.pcb;
+        // 文件结束视为正常退出，也支持原有仅包含 COMPUTE 的 startup.txt。
+        const Instruction instruction = pcb->programCounter == pcb->process->programs.size()
+                                            ? Instruction{Instruction::Exit, 0}
+                                            : pcb->process->programs[pcb->programCounter];
+        switch (cpu.execute(instruction)) {
+            case CPU::CONTINUE:
+                std::cout << "[t=" << CLOCK::t + 1 << " PID=" << pcb->pid
+                          << "] COMPUTE remaining=" << pcb->instructionRemainingTicks
+                          << " PC=" << pcb->programCounter << '\n';
+                advanceClock();
+                // FCFS 不抢占：即使有进程唤醒，也继续运行当前进程。
+                break;
+            case CPU::IO:
+                std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid << "] RUNNING → BLOCK "
+                          << (instruction.type == Instruction::READ ? "READ" : "IO")
+                          << " ticks=" << pcb->ioRemainingTicks << '\n';
+                cpu.pcb = nullptr;
+                break;
+            case CPU::YIELDED:
+                core.setProcessReady(pcb);
+                std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid
+                          << "] RUNNING → READY YIELD\n";
+                cpu.pcb = nullptr;
+                break;
+            case CPU::END:
+                ++finished;
+                std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid
+                          << "] RUNNING → END exit=" << pcb->exitCode << '\n';
+                cpu.pcb = nullptr;
+                break;
+            case CPU::ERROR:
+                std::cerr << "执行失败：PID=" << pcb->pid << " PC=" << pcb->programCounter << '\n';
+                return 1;
+        }
     }
-    CLOCK::tick(1);
-    std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid << "] COMPUTE 执行 1 tick，剩余 "
-              << pcb->instructionRemainingTicks << " tick，PC=" << pcb->programCounter << '\n';
-    std::cout << "SUMMARY state=RUNNING CPU=" << pcb->CPUTime << " elapsed=" << CLOCK::t
-              << " remaining=" << pcb->instructionRemainingTicks << '\n';
+
+    int cpuTicks = 0;
+    for (const Process& process : processes) {
+        const PCB& pcb = *process.pcb;
+        cpuTicks += pcb.CPUTime;
+        std::cout << "PROCESS PID=" << pcb.pid << " state=END CPU=" << pcb.CPUTime
+                  << " exit=" << pcb.exitCode << '\n';
+    }
+    std::cout << "SUMMARY finished=" << finished << " CPU=" << cpuTicks << " elapsed=" << CLOCK::t
+              << " idle=" << idleTicks << " ready=" << Dispatcher::processes.size()
+              << " blocked=" << Core::blockedProcesses.size() << '\n';
     return 0;
 }

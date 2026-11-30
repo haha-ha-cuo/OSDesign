@@ -21,10 +21,15 @@ add_executable(OSDesign
         include/IO.h
         src/Instruction.cpp
         include/Instruction.h
+        src/Dispatcher.cpp
+        include/Dispatcher.h
 )
 
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_compile_definitions(OSDesign PRIVATE
+        OSDESIGN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
 )
 
 if(BUILD_TESTING)
@@ -33,6 +38,8 @@ if(BUILD_TESTING)
             src/Instruction.cpp
             src/Process.cpp
             src/Core.cpp
+            src/Dispatcher.cpp
+            src/IO.cpp
     )
     target_include_directories(instruction_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -42,6 +49,8 @@ if(BUILD_TESTING)
     add_executable(cpu_tests
             tests/CPUTests.cpp
             src/CPU.cpp
+            src/Dispatcher.cpp
+            src/Process.cpp
     )
     target_include_directories(cpu_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -53,15 +62,18 @@ if(BUILD_TESTING)
             src/Core.cpp
             src/Process.cpp
             src/Instruction.cpp
+            src/Dispatcher.cpp
+            src/IO.cpp
+            src/CPU.cpp
     )
     target_include_directories(core_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
     add_test(NAME core_tests COMMAND core_tests)
-    add_test(NAME process_demo_test
-            COMMAND OSDesign "${CMAKE_CURRENT_SOURCE_DIR}/examples/startup.txt")
-    set_tests_properties(process_demo_test PROPERTIES
-            PASS_REGULAR_EXPRESSION "SUMMARY state=RUNNING CPU=1 elapsed=1 remaining=2")
+    add_test(NAME fcfs_integration_test
+            COMMAND ${CMAKE_COMMAND}
+                    "-DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/FCFSIntegration.cmake")
 endif()
 
 # 代码格式化：优先使用 -DCLANG_FORMAT_EXECUTABLE=<path> 指定的版本，

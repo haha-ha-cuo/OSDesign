@@ -1,4 +1,16 @@
 #include "../include/CPU.h"
+#include "Core.h"
+#include "Dispatcher.h"
+
+void CPU::contextShifter() {
+    if (pcb != nullptr && pcb->state == PCB::RUNNING) {
+        pcb->state = PCB::READY;
+    }
+    pcb = Dispatcher::nextProcess().pcb;
+    if (pcb != nullptr) {
+        pcb->state = PCB::RUNNING;
+    }
+}
 
 CPU::State CPU::execute(Instruction instruction) {
     if (pcb == nullptr || pcb->state != PCB::RUNNING) {
@@ -29,6 +41,8 @@ CPU::State CPU::execute(Instruction instruction) {
             // 请求只提交一次；阻塞期间禁止执行，唤醒后从下一条指令继续。
             ++pcb->programCounter;
             pcb->state = PCB::BLOCK;
+            pcb->IOtag = true;
+            Core::blockedProcesses.push(pcb);
             return IO;
 
         case Instruction::Yield:
