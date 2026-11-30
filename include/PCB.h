@@ -24,6 +24,7 @@ public:
     int instructionRemainingTicks = 0; // 当前 COMPUTE 指令剩余时钟数
     int ioRemainingTicks = 0; // IO/READ 请求的剩余服务时钟数，由设备模块推进
     int exitCode = 0;
+    int lastReadValue = 0; // 最近一次 ACCESS 读取的值，随进程保留
     std::string incident;
     std::vector<PCB*> childrens;
     FCB* fcb = nullptr;

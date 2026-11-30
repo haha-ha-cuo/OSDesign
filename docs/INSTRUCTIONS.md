@@ -57,6 +57,15 @@ SUMMARY state=RUNNING CPU=1 elapsed=1 remaining=2
 | `READ 2` | 正整数服务时钟数 | 与 IO 相同，模拟读取请求 |
 | `YIELD` | 无 | 进入 READY，返回主动让出事件 |
 | `EXIT 0` | 整数退出码 | 保存退出码，进入 END |
+| `ACCESS 0` | 共享缓冲区下标 | 读取到当前 PCB 的 `lastReadValue`，消耗一个 CPU tick |
+| `WRITE 0 42` | 下标、整数写入值 | 写入共享缓冲区，消耗一个 CPU tick |
+
+`ACCESS` 的参数表示 `Dram::buffer` 的元素下标，不是执行时间。
+例如 `ACCESS 0` 和 `ACCESS 9999` 分别表示访问当前缓冲区的首项和末项。
+`ACCESS` 约定用于读取；`WRITE` 用于写入，第二操作数保存在 `Instruction::value` 中，
+可以是正数、零或负数，例如 `WRITE 0 -7`。
+执行时下标须为 `0～9999`。两条指令完成后推进 PC 并返回 CONTINUE，
+全局时钟仍由主循环推进。读取结果随 PCB 保留，切换进程不会覆盖另一个进程的读取结果。
 
 此启动演示要求第一条指令为 COMPUTE。其他指令的解析与 CPU 分支已存在，
 但设备服务、阻塞唤醒及进程回收不在本次演示中实现。

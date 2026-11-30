@@ -49,6 +49,7 @@ if(BUILD_TESTING)
     add_executable(cpu_tests
             tests/CPUTests.cpp
             src/CPU.cpp
+            src/Dram.cpp
             src/Dispatcher.cpp
             src/Process.cpp
     )
@@ -60,6 +61,7 @@ if(BUILD_TESTING)
     add_executable(core_tests
             tests/CoreTests.cpp
             src/Core.cpp
+            src/Dram.cpp
             src/Process.cpp
             src/Instruction.cpp
             src/Dispatcher.cpp

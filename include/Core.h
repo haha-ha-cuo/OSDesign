@@ -4,6 +4,7 @@
 #include "IO.h"
 #include "PCB.h"
 #include "Process.h"
+#include <list>
 #include <queue>
 #include <string>
 
@@ -12,6 +13,11 @@ public:
     enum State {
         SUCCESS,
         FAILURE,
+    };
+
+    typedef struct Semaphore {
+        int value;
+        std::list<PCB*> PCBlist;
     };
     // 成功时输出主存中的 CREATING 槽位；表满时输出 nullptr，调用方不得 delete。
     State createProcess(PCB*& pcb);
@@ -35,6 +41,10 @@ public:
      * 全局时钟由调用方推进，每个时钟 tick 调用一次。
      */
     State processBlocked();
+    void wait(PCB* pcb, Semaphore* semaphore);
+    void signal(PCB* pcb, Semaphore* semaphore);
+    void block(PCB* pcb, Semaphore* semaphore);
+    void wakeup(PCB* pcb, Semaphore* semaphore);
 };
 
 #endif //OSDESIGN_OS_H

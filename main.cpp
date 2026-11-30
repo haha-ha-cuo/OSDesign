@@ -76,9 +76,17 @@ int main() {
                                             : pcb->process->programs[pcb->programCounter];
         switch (cpu.execute(instruction)) {
             case CPU::CONTINUE:
-                std::cout << "[t=" << CLOCK::t + 1 << " PID=" << pcb->pid
-                          << "] COMPUTE remaining=" << pcb->instructionRemainingTicks
-                          << " PC=" << pcb->programCounter << '\n';
+                std::cout << "[t=" << CLOCK::t + 1 << " PID=" << pcb->pid << "] ";
+                if (instruction.type == Instruction::ACCESS) {
+                    std::cout << "ACCESS index=" << instruction.argument
+                              << " value=" << pcb->lastReadValue;
+                } else if (instruction.type == Instruction::WRITE) {
+                    std::cout << "WRITE index=" << instruction.argument
+                              << " value=" << instruction.value;
+                } else {
+                    std::cout << "COMPUTE remaining=" << pcb->instructionRemainingTicks;
+                }
+                std::cout << " PC=" << pcb->programCounter << '\n';
                 advanceClock();
                 // FCFS 不抢占：即使有进程唤醒，也继续运行当前进程。
                 break;

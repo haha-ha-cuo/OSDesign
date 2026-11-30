@@ -1,6 +1,7 @@
 #include "../include/CPU.h"
 #include "Core.h"
 #include "Dispatcher.h"
+#include "Dram.h"
 
 void CPU::contextShifter() {
     if (pcb != nullptr && pcb->state == PCB::RUNNING) {
@@ -61,6 +62,18 @@ CPU::State CPU::execute(Instruction instruction) {
             ++pcb->programCounter;
             pcb->state = PCB::END;
             return END;
+
+        case Instruction::ACCESS:
+            pcb->lastReadValue = Dram::buffer[instruction.argument];
+            ++pcb->CPUTime;
+            ++pcb->programCounter;
+            return CONTINUE;
+
+        case Instruction::WRITE:
+            Dram::buffer[instruction.argument] = instruction.value;
+            ++pcb->CPUTime;
+            ++pcb->programCounter;
+            return CONTINUE;
 
         default: return ERROR;
     }

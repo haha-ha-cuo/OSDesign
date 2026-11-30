@@ -23,20 +23,49 @@ int main() {
 
     try {
         const std::vector<std::pair<std::string, Instruction>> valid{
-            {"COMPUTE 5", {Instruction::COMPUTE, 5}}, {"\tIO 3\r", {Instruction::IO, 3}},
-            {"READ 2", {Instruction::READ, 2}},       {"YIELD", {Instruction::Yield, 0}},
-            {"EXIT 0", {Instruction::Exit, 0}},       {"EXIT -1", {Instruction::Exit, -1}},
+            {"COMPUTE 5", {Instruction::COMPUTE, 5}},
+            {"\tIO 3\r", {Instruction::IO, 3}},
+            {"READ 2", {Instruction::READ, 2}},
+            {"YIELD", {Instruction::Yield, 0}},
+            {"EXIT 0", {Instruction::Exit, 0}},
+            {"EXIT -1", {Instruction::Exit, -1}},
+            {"ACCESS 0", {Instruction::ACCESS, 0}},
+            {"ACCESS 9999", {Instruction::ACCESS, 9999}},
+            {"WRITE 0 42", {Instruction::WRITE, 0, 42}},
+            {"WRITE 9999 -7", {Instruction::WRITE, 9999, -7}},
+            {"WRITE 10 0", {Instruction::WRITE, 10, 0}},
         };
         for (const auto& [line, expected] : valid) {
             const auto actual = Instruction::parseInstruction(line);
-            if (actual.type != expected.type || actual.argument != expected.argument) {
+            if (actual.type != expected.type || actual.argument != expected.argument ||
+                actual.value != expected.value) {
                 throw std::runtime_error("解析结果错误：" + line);
             }
         }
 
-        for (const std::string line :
-             {"", "UNKNOWN 1", "COMPUTE", "IO 0", "READ -1", "COMPUTE 1.5",
-              "COMPUTE 999999999999999999999", "EXIT text", "EXIT", "YIELD 1", "COMPUTE 2 extra"}) {
+        for (const std::string line : {"",
+                                       "UNKNOWN 1",
+                                       "COMPUTE",
+                                       "IO 0",
+                                       "READ -1",
+                                       "COMPUTE 1.5",
+                                       "COMPUTE 999999999999999999999",
+                                       "EXIT text",
+                                       "EXIT",
+                                       "YIELD 1",
+                                       "COMPUTE 2 extra",
+                                       "ACCESS",
+                                       "ACCESS -1",
+                                       "ACCESS text",
+                                       "ACCESS 1.5",
+                                       "ACCESS 0 extra",
+                                       "WRITE",
+                                       "WRITE 0",
+                                       "WRITE -1 42",
+                                       "WRITE 0 text",
+                                       "WRITE 0 1.5",
+                                       "WRITE 0 999999999999999999999",
+                                       "WRITE 0 42 extra"}) {
             bool rejected = false;
             try {
                 Instruction::parseInstruction(line);
@@ -53,10 +82,16 @@ int main() {
         const auto path = directory / "program.txt";
         {
             std::ofstream file(path, std::ios::binary);
-            file << " \t\r\nCOMPUTE 5\r\nIO 3\r\n\nREAD 2\r\nYIELD\r\nEXIT 0";
+            file << " \t\r\nCOMPUTE 5\r\nIO 3\r\n\nREAD 2\r\nWRITE 0 42\r\nACCESS "
+                    "0\r\nYIELD\r\nEXIT 0";
         }
         if (core.loadfile(&process, path.string()) != Core::SUCCESS) {
             throw std::runtime_error("无法加载包含空白行、CRLF 和无末尾换行的程序");
+        }
+        if (process.programs.size() != 7 || process.programs[3].type != Instruction::WRITE ||
+            process.programs[3].argument != 0 || process.programs[3].value != 42 ||
+            process.programs[4].type != Instruction::ACCESS || process.programs[4].argument != 0) {
+            throw std::runtime_error("共享缓冲区读写指令未正确载入进程");
         }
         if (core.loadfile(nullptr, path.string()) != Core::FAILURE ||
             core.loadfile(&process, (directory / "missing.txt").string()) != Core::FAILURE) {

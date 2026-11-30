@@ -87,3 +87,29 @@ Core::State Core::processBlocked() {
     blockedProcesses.pop();
     return SUCCESS;
 }
+
+void Core::wait(PCB* pcb, Semaphore* semaphore) {
+    semaphore->value--;
+    if (semaphore->value < 0) {
+        block(pcb, semaphore);
+    }
+}
+
+void Core::block(PCB* pcb, Semaphore* semaphore) {
+    pcb->state = PCB::BLOCK;
+    semaphore->PCBlist.push_back(pcb);
+}
+
+void Core::wakeup(PCB* pcb, Semaphore* semaphore) {
+    pcb = semaphore->PCBlist.front();
+    semaphore->PCBlist.pop_front();
+    pcb->state = PCB::READY;
+    Dispatcher::addProcess(*pcb->process);
+}
+
+void Core::signal(PCB* pcb, Semaphore* semaphore) {
+    semaphore->value++;
+    if (semaphore->value <= 0) {
+        wakeup(pcb, semaphore);
+    }
+}

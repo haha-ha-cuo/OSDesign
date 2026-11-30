@@ -1,5 +1,3 @@
-//
-// Created by YuHao Shi on 2026/11/27.
-//
-
 #include "../include/Dram.h"
+
+int Dram::buffer[10000]{};

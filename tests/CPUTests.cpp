@@ -1,6 +1,7 @@
 #include "CPU.h"
 #include "Core.h"
 #include "Dispatcher.h"
+#include "Dram.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -52,9 +53,46 @@ void testDispatcherSwitching() {
     Core::blockedProcesses = {};
 }
 
+void testSharedBufferInstructions() {
+    CPU cpu;
+    PCB writer;
+    PCB reader;
+    writer.state = PCB::RUNNING;
+    reader.state = PCB::RUNNING;
+
+    cpu.pcb = &writer;
+    if (cpu.execute({Instruction::WRITE, 0, 42}) != CPU::CONTINUE || Dram::buffer[0] != 42 ||
+        writer.programCounter != 1 || writer.CPUTime != 1 || writer.state != PCB::RUNNING) {
+        throw std::runtime_error("WRITE 未写入缓冲区或执行计数错误");
+    }
+    cpu.pcb = &reader;
+    if (cpu.execute({Instruction::ACCESS, 0}) != CPU::CONTINUE || reader.lastReadValue != 42 ||
+        Dram::buffer[0] != 42 || reader.programCounter != 1 || reader.CPUTime != 1 ||
+        reader.state != PCB::RUNNING) {
+        throw std::runtime_error("ACCESS 未读取另一进程写入的数据或修改了缓冲区");
+    }
+
+    // 切换后读取结果归各自 PCB 所有，缓冲区仍由两个进程共享。
+    cpu.pcb = &writer;
+    if (cpu.execute({Instruction::WRITE, 9999, -7}) != CPU::CONTINUE ||
+        cpu.execute({Instruction::ACCESS, 9999}) != CPU::CONTINUE || writer.lastReadValue != -7 ||
+        reader.lastReadValue != 42 || writer.programCounter != 3 || writer.CPUTime != 3) {
+        throw std::runtime_error("末项读写失败或进程之间覆盖了读取结果");
+    }
+    cpu.pcb = &reader;
+    if (cpu.execute({Instruction::WRITE, 0, 0}) != CPU::CONTINUE ||
+        cpu.execute({Instruction::ACCESS, 0}) != CPU::CONTINUE || Dram::buffer[0] != 0 ||
+        reader.lastReadValue != 0 || writer.lastReadValue != -7 || reader.programCounter != 3 ||
+        reader.CPUTime != 3) {
+        throw std::runtime_error("零值写入或读取上下文保存失败");
+    }
+    Dram::buffer[9999] = 0;
+}
+
 int main() {
     try {
         testDispatcherSwitching();
+        testSharedBufferInstructions();
         CPU cpu;
         if (cpu.execute({Instruction::COMPUTE, 1}) != CPU::ERROR) {
             throw std::runtime_error("空闲 CPU 不应执行指令");
@@ -109,8 +147,6 @@ int main() {
         Core::blockedProcesses.pop();
         first.IOtag = false;
         first.ioRemainingTicks = 0;
-        Core::blockedProcesses.pop();
-        first.IOtag = false;
         first.state = PCB::RUNNING;
         if (cpu.execute({Instruction::Yield, 0}) != CPU::YIELDED || first.state != PCB::READY ||
             first.programCounter != 3) {
@@ -122,6 +158,8 @@ int main() {
             throw std::runtime_error("READ 未生成异步请求");
         }
         first.ioRemainingTicks = 0;
+        Core::blockedProcesses.pop();
+        first.IOtag = false;
         first.state = PCB::RUNNING;
         if (cpu.execute({Instruction::Exit, -1}) != CPU::END || first.state != PCB::END ||
             first.exitCode != -1 || first.programCounter != 5 || first.CPUTime != 3) {
