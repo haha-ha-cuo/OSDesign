@@ -8,6 +8,8 @@
 #include <queue>
 #include <string>
 
+class CPU;
+
 class Core {
 public:
     enum State {
@@ -18,7 +20,7 @@ public:
     typedef struct Semaphore {
         int value;
         std::list<PCB*> PCBlist;
-    };
+    } Semaphore;
     // 成功时输出主存中的 CREATING 槽位；表满时输出 nullptr，调用方不得 delete。
     State createProcess(PCB*& pcb);
     State createChildProcess(PCB* pcb);
@@ -45,6 +47,9 @@ public:
     void signal(PCB* pcb, Semaphore* semaphore);
     void block(PCB* pcb, Semaphore* semaphore);
     void wakeup(PCB* pcb, Semaphore* semaphore);
+    int timeQuantum = 2;
+    void RR(CPU* cpu);
+    int sliceUsed = 0;
 };
 
 #endif //OSDESIGN_OS_H

@@ -89,6 +89,7 @@ int main() {
                 std::cout << " PC=" << pcb->programCounter << '\n';
                 advanceClock();
                 // FCFS 不抢占：即使有进程唤醒，也继续运行当前进程。
+                core.RR(&cpu);
                 break;
             case CPU::IO:
                 std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid << "] RUNNING → BLOCK "

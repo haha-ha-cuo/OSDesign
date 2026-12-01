@@ -1,8 +1,10 @@
 #include "../include/Core.h"
+#include "CPU.h"
 #include "Dispatcher.h"
 #include "IO.h"
 #include "PCB.h"
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -111,5 +113,14 @@ void Core::signal(PCB* pcb, Semaphore* semaphore) {
     semaphore->value++;
     if (semaphore->value <= 0) {
         wakeup(pcb, semaphore);
+    }
+}
+
+void Core::RR(CPU* cpu) {
+    ++sliceUsed;
+    if (sliceUsed >= timeQuantum) {
+        setProcessReady(cpu->pcb);
+        cpu->pcb = nullptr;
+        std::cout << "抢占" << std::endl;
     }
 }
