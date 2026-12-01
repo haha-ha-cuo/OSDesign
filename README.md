@@ -55,11 +55,13 @@ OSDesign/
 
 ### 使用命令行
 
-在项目根目录执行以下命令可验证 CMake 配置。当前没有可执行程序和测试用例。
+在项目根目录执行以下命令构建并运行主程序。
+当前项目构建目标为 `OSDesign`、`format` 和 `format-check`。
 
 ```bash
 cmake -S . -B build
 cmake --build build -j
+./build/OSDesign
 ```
 
 ### 常见问题

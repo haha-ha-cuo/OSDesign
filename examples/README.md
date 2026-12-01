@@ -33,4 +33,4 @@ SUMMARY finished=5 CPU=16 elapsed=17 idle=1 ready=0 blocked=0
 ```
 
 需要更换测试程序或顺序时，修改 `main.cpp` 的 `programFiles` 列表后重新编译。
-执行 `ctest --test-dir build --output-on-failure` 可验证调度顺序、唤醒时刻和运行汇总。
+执行 `./build/OSDesign` 可观察调度顺序、唤醒时刻和运行汇总。

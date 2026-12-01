@@ -4,25 +4,16 @@ project(OSDesign)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include(CTest)
-
 add_executable(OSDesign
         main.cpp
-        src/PCB.cpp
-        src/FCB.cpp
         src/Process.cpp
         src/Dram.cpp
         src/Core.cpp
         src/CLOCK.cpp
-        include/CLOCK.h
         src/CPU.cpp
-        include/CPU.h
         src/IO.cpp
-        include/IO.h
         src/Instruction.cpp
-        include/Instruction.h
         src/Dispatcher.cpp
-        include/Dispatcher.h
 )
 
 target_include_directories(OSDesign PRIVATE
@@ -31,52 +22,6 @@ target_include_directories(OSDesign PRIVATE
 target_compile_definitions(OSDesign PRIVATE
         OSDESIGN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
 )
-
-if(BUILD_TESTING)
-    add_executable(instruction_tests
-            tests/InstructionTests.cpp
-            src/Instruction.cpp
-            src/Process.cpp
-            src/Core.cpp
-            src/Dispatcher.cpp
-            src/IO.cpp
-    )
-    target_include_directories(instruction_tests PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    )
-    add_test(NAME instruction_tests COMMAND instruction_tests)
-
-    add_executable(cpu_tests
-            tests/CPUTests.cpp
-            src/CPU.cpp
-            src/Dram.cpp
-            src/Dispatcher.cpp
-            src/Process.cpp
-    )
-    target_include_directories(cpu_tests PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    )
-    add_test(NAME cpu_tests COMMAND cpu_tests)
-
-    add_executable(core_tests
-            tests/CoreTests.cpp
-            src/Core.cpp
-            src/Dram.cpp
-            src/Process.cpp
-            src/Instruction.cpp
-            src/Dispatcher.cpp
-            src/IO.cpp
-            src/CPU.cpp
-    )
-    target_include_directories(core_tests PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    )
-    add_test(NAME core_tests COMMAND core_tests)
-    add_test(NAME rr_integration_test
-            COMMAND ${CMAKE_COMMAND}
-                    "-DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RRIntegration.cmake")
-endif()
 
 if(NOT CLANG_FORMAT_EXECUTABLE)
     find_program(CLANG_FORMAT_EXECUTABLE

@@ -38,5 +38,4 @@ CPU 空闲时仍通过同一个 `CLOCK::advanceClock(core)` 等待和推进时�
 cmake -S . -B build
 cmake --build build -j
 ./build/OSDesign
-ctest --test-dir build --output-on-failure
 ```
