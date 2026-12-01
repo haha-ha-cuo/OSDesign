@@ -37,12 +37,12 @@ PID 唯一性由创建进程的模块保证。
 显式传入的当前时刻不得早于该进程最近一次调度或计时结束时刻。
 
 ```cpp
-PCB pcb(1, "worker", 3); // PID、名称、运行预算
+PCB pcb(1, "worker", 3);
 pcb.setReady();
 pcb.resetTimeSlice(2);
 pcb.setRunning(0);
-pcb.updateRuntime(1); // 执行 1 tick，剩余时间片为 1
-pcb.updateRuntime(1); // 再执行 1 tick，剩余时间片为 0
+pcb.updateRuntime(1);
+pcb.updateRuntime(1);
 pcb.setReady();
 pcb.resetTimeSlice(2);
 pcb.setRunning(2);

@@ -77,10 +77,8 @@ cmake --build build -j
 规则定义在根目录的 `.clang-format` 中。格式化通过 CMake 目标执行：
 
 ```bash
-# 格式化 include/、src/、tests/ 下的全部 C++ 源码
 cmake --build build --target format
 
-# 只检查格式是否符合规范，不修改文件
 cmake --build build --target format-check
 ```
 

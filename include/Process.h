@@ -14,4 +14,4 @@ public:
     Process();
 };
 
-#endif //OSDESIGN_PROCESS_H
+#endif

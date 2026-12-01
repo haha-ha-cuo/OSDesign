@@ -1,4 +1,4 @@
-# FCFS 串联调试
+# RR 与实时节拍串联调试
 
 在仓库根目录执行：
 
@@ -14,14 +14,16 @@ CMake 提供 `examples` 的绝对路径，也可以直接在 IDE 中运行。
 
 | 文件 | 覆盖场景 |
 | --- | --- |
-| `fcfs_cpu.txt` | 连续计算指令，不抢占 |
+| `fcfs_cpu.txt` | 连续计算指令，抢占后恢复剩余进度 |
 | `fcfs_io.txt` | 计算、I/O 阻塞、恢复计算 |
 | `fcfs_read.txt` | 首条指令为 READ，单设备排队 |
 | `fcfs_yield.txt` | 主动让出 CPU，重新排到就绪队尾 |
 | `fcfs_mixed.txt` | 多次阻塞、空闲等待、YIELD、非零退出码 |
 
-只有 COMPUTE 或 CPU 空闲推进全局时钟；每 tick 同时为单个 I/O 设备的队首请求服务一次。
+COMPUTE、ACCESS、WRITE 或 CPU 空闲推进全局时钟；每 tick 同时为单个 I/O 设备的队首请求服务一次。
 I/O 提交、YIELD、EXIT 和调度不消耗 tick，唤醒不抢占当前进程。
+每 tick 等待 100 ms 真实时间，RR 时间片为 2 tick。节拍间隔在 `include/CLOCK.h` 的
+`CLOCK::tickInterval` 中配置，时间片在 `Core::timeQuantum` 中配置。
 文件末尾未写 EXIT 时按 `EXIT 0` 处理。进程退出码记录在日志中，模拟程序成功完成返回 0。
 
 预期汇总：

@@ -72,10 +72,9 @@ CPU 已调用 `updateRuntime(1)`，调用方不能再为同一 tick 重复扣减
 耗尽同时发生时优先处理完成，与 `docs/CPU.md` 的约定一致。
 
 ```cpp
-// table 是调用方的进程表：PID -> PCB*，PCB 由进程表持有。
 while (true) {
     if (cpu.isIdle() && !mlfq.ProcessShifter()) {
-        break; // 所有队列为空，调度结束
+        break;
     }
     PCB* running = table.at(cpu.getCurrentProcess()->getPid());
     const CPU::TickResult result = cpu.tick();

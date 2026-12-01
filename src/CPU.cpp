@@ -39,7 +39,6 @@ CPU::State CPU::execute(Instruction instruction) {
                 return ERROR;
             }
             pcb->ioRemainingTicks = instruction.argument;
-            // 请求只提交一次；阻塞期间禁止执行，唤醒后从下一条指令继续。
             ++pcb->programCounter;
             pcb->state = PCB::BLOCK;
             pcb->IOtag = true;

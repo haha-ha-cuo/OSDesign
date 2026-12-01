@@ -15,16 +15,16 @@ public:
     State state = BLANK;
     int pid;
     std::string name;
-    int ppid; //父进程进程号
+    int ppid;
     int priority;
     int waitCPUTime;
     int CPUTime = 0;
     int remainingTime;
-    std::size_t programCounter = 0; // 当前指令下标
-    int instructionRemainingTicks = 0; // 当前 COMPUTE 指令剩余时钟数
-    int ioRemainingTicks = 0; // IO/READ 请求的剩余服务时钟数，由设备模块推进
+    std::size_t programCounter = 0;
+    int instructionRemainingTicks = 0;
+    int ioRemainingTicks = 0;
     int exitCode = 0;
-    int lastReadValue = 0; // 最近一次 ACCESS 读取的值，随进程保留
+    int lastReadValue = 0;
     std::string incident;
     std::vector<PCB*> childrens;
     FCB* fcb = nullptr;
@@ -33,4 +33,4 @@ public:
     bool IOtag = false;
 };
 
-#endif //OSDESIGN_PCB_H
+#endif

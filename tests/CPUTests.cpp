@@ -72,7 +72,6 @@ void testSharedBufferInstructions() {
         throw std::runtime_error("ACCESS 未读取另一进程写入的数据或修改了缓冲区");
     }
 
-    // 切换后读取结果归各自 PCB 所有，缓冲区仍由两个进程共享。
     cpu.pcb = &writer;
     if (cpu.execute({Instruction::WRITE, 9999, -7}) != CPU::CONTINUE ||
         cpu.execute({Instruction::ACCESS, 9999}) != CPU::CONTINUE || writer.lastReadValue != -7 ||
@@ -111,7 +110,6 @@ int main() {
             throw std::runtime_error("计算指令未按一个 tick 执行");
         }
 
-        // 模拟抢占后运行另一进程，再恢复原进程。
         first.state = PCB::READY;
         second.state = PCB::RUNNING;
         cpu.pcb = &second;
@@ -131,7 +129,6 @@ int main() {
             throw std::runtime_error("计算指令完成后未正确推进");
         }
 
-        // 发起异步请求后，阻塞进程只能提交一次请求。
         if (cpu.execute({Instruction::IO, 4}) != CPU::IO || first.state != PCB::BLOCK ||
             first.ioRemainingTicks != 4 || first.programCounter != 2 || first.CPUTime != 3 ||
             !first.IOtag || Core::blockedProcesses.size() != 1 ||
@@ -143,7 +140,6 @@ int main() {
             throw std::runtime_error("阻塞期间重复提交请求");
         }
 
-        // 模拟设备完成、内核唤醒并重新调度。
         Core::blockedProcesses.pop();
         first.IOtag = false;
         first.ioRemainingTicks = 0;

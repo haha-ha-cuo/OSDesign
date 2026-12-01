@@ -55,14 +55,13 @@ while (!pcb.isTerminated()) {
     }
 
     auto result = cpu.tick();
-    // 多进程时在此为其他就绪进程分别 updateWaitTime(1)。
-    clock.advance(); // 每个系统 tick 只能统一推进一次
+    clock.advance();
 
     if (result == CPU::TickResult::Finished) {
         pcb.terminate(clock.now());
         cpu.release();
     } else if (result == CPU::TickResult::TimeSliceExpired) {
-        cpu.release(); // PCB 回到 Ready，由调度器决定后续入队和降级
+        cpu.release();
     }
 }
 ```

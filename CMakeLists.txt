@@ -72,14 +72,12 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
     add_test(NAME core_tests COMMAND core_tests)
-    add_test(NAME fcfs_integration_test
+    add_test(NAME rr_integration_test
             COMMAND ${CMAKE_COMMAND}
                     "-DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/FCFSIntegration.cmake")
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RRIntegration.cmake")
 endif()
 
-# 代码格式化：优先使用 -DCLANG_FORMAT_EXECUTABLE=<path> 指定的版本，
-# 其次在 PATH 中查找；macOS 上再回退到 Xcode 自带的 clang-format。
 if(NOT CLANG_FORMAT_EXECUTABLE)
     find_program(CLANG_FORMAT_EXECUTABLE
             NAMES clang-format clang-format-22 clang-format-21 clang-format-20

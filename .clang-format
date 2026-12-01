@@ -3,7 +3,6 @@ Language: Cpp
 BasedOnStyle: LLVM
 Standard: c++20
 
-# 与项目现有风格保持一致：4 空格缩进、行宽 100。
 IndentWidth: 4
 ContinuationIndentWidth: 4
 ConstructorInitializerIndentWidth: 4

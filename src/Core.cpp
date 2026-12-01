@@ -37,7 +37,6 @@ Core::State Core::createChildProcess(PCB* pcb) {
 }
 
 Core::State Core::setProcessReady(PCB* pcb) {
-    // I/O 唤醒不依赖 FCB，绑定的 Process 才是调度器需要的对象。
     pcb->state = PCB::READY;
     Dispatcher::addProcess(*pcb->process);
     return SUCCESS;
@@ -70,7 +69,6 @@ Core::State Core::loadfile(Process* process, const std::string& filename) {
         return FAILURE;
     }
 
-    // 整个文件通过检查后再替换，避免失败时破坏已有程序。
     process->programs = std::move(programs);
     return SUCCESS;
 }
@@ -80,7 +78,6 @@ Core::State Core::processBlocked() {
         return SUCCESS;
     }
     PCB* pcb = blockedProcesses.front();
-    // 未完成的请求留在队首，单个设备每 tick 只服务一个请求。
     io.processIORequest(pcb);
     if (pcb->IOtag) {
         return SUCCESS;
