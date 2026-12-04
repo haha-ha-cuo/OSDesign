@@ -4,6 +4,15 @@ project(OSDesign)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(FetchContent)
+
+FetchContent_Declare(ftxui
+        GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI
+        GIT_TAG v7.0.3
+        GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(ftxui)
+
 set(OSDESIGN_SOURCES
         src/Process.cpp
         src/Dram.cpp
@@ -16,6 +25,7 @@ set(OSDESIGN_SOURCES
 )
 
 add_executable(OSDesign main.cpp ${OSDESIGN_SOURCES})
+target_link_libraries(OSDesign PRIVATE ftxui::ftxui)
 
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -31,6 +41,10 @@ if(BUILD_TESTING)
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
+    add_executable(FTXUITests tests/FTXUITests.cpp)
+    target_link_libraries(FTXUITests PRIVATE ftxui::ftxui)
+    add_test(NAME FTXUITests COMMAND FTXUITests)
+
     add_test(NAME RRIntegration
             COMMAND ${CMAKE_COMMAND}
             -DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>
