@@ -31,13 +31,18 @@ public:
     inline static std::queue<PCB*> blockedProcesses;
     IO io;
     State processBlocked();
-    void wait(PCB* pcb, Semaphore* semaphore);
-    void signal(PCB* pcb, Semaphore* semaphore);
-    void block(PCB* pcb, Semaphore* semaphore);
-    void wakeup(PCB* pcb, Semaphore* semaphore);
-    int timeQuantum = 2;
+    static void wait(PCB* pcb, Semaphore* semaphore);
+    static void signal(PCB* pcb, Semaphore* semaphore);
+    static void block(PCB* pcb, Semaphore* semaphore);
+    static void wakeup(PCB* pcb, Semaphore* semaphore);
+    int timeQuantum = 5;
     void RR(CPU* cpu);
     int sliceUsed = 0;
+    enum SemaphoreType {
+        MUTEX,
+        FULL,
+        EMPTY,
+    };
 };
 
 #endif

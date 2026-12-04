@@ -74,6 +74,34 @@ CPU::State CPU::execute(Instruction instruction) {
             ++pcb->programCounter;
             return CONTINUE;
 
+        case Instruction::JUMP:
+            if (pcb->process == nullptr || pcb->instructionRemainingTicks != 0 ||
+                instruction.argument < 0 ||
+                static_cast<std::size_t>(instruction.argument) >= pcb->process->programs.size()) {
+                return ERROR;
+            }
+            pcb->programCounter = static_cast<std::size_t>(instruction.argument);
+            ++pcb->CPUTime;
+            return CONTINUE;
+
+        case Instruction::P:
+        case Instruction::V: {
+            if (instruction.argument < Core::MUTEX || instruction.argument > Core::EMPTY ||
+                pcb->instructionRemainingTicks != 0) {
+                return ERROR;
+            }
+            Core::Semaphore* semaphores[] = {&mutex, &full, &empty};
+            if (instruction.type == Instruction::P) {
+                Core::wait(pcb, semaphores[instruction.argument]);
+            } else {
+                Core::signal(pcb, semaphores[instruction.argument]);
+            }
+            // P 阻塞后已取得等待资格，唤醒时必须从下一条指令继续。
+            ++pcb->programCounter;
+            ++pcb->CPUTime;
+            return pcb->state == PCB::BLOCK ? BLOCKED : CONTINUE;
+        }
+
         default: return ERROR;
     }
 }

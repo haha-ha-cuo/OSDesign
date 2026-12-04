@@ -34,6 +34,14 @@ int main() {
             {"WRITE 0 42", {Instruction::WRITE, 0, 42}},
             {"WRITE 9999 -7", {Instruction::WRITE, 9999, -7}},
             {"WRITE 10 0", {Instruction::WRITE, 10, 0}},
+            {"JUMP 0", {Instruction::JUMP, 0}},
+            {"\tJUMP 2 \r", {Instruction::JUMP, 2}},
+            {"P 0", {Instruction::P, 0}},
+            {"P 1", {Instruction::P, 1}},
+            {"P 2", {Instruction::P, 2}},
+            {"V 0", {Instruction::V, 0}},
+            {"V 1", {Instruction::V, 1}},
+            {"V 2", {Instruction::V, 2}},
         };
         for (const auto& [line, expected] : valid) {
             const auto actual = Instruction::parseInstruction(line);
@@ -65,7 +73,24 @@ int main() {
                                        "WRITE 0 text",
                                        "WRITE 0 1.5",
                                        "WRITE 0 999999999999999999999",
-                                       "WRITE 0 42 extra"}) {
+                                       "WRITE 0 42 extra",
+                                       "JUMP",
+                                       "JUMP -1",
+                                       "JUMP text",
+                                       "JUMP 1.5",
+                                       "JUMP 999999999999999999999",
+                                       "JUMP 1 2",
+                                       "JUMP 1 extra",
+                                       "P",
+                                       "V",
+                                       "P -1",
+                                       "V -1",
+                                       "P 3",
+                                       "V 3",
+                                       "P text",
+                                       "V 1.5",
+                                       "P 0 extra",
+                                       "V 0 1"}) {
             bool rejected = false;
             try {
                 Instruction::parseInstruction(line);

@@ -6,10 +6,13 @@
 
 #include <array>
 #include <iostream>
+#include <string>
+#include <string_view>
 #include <vector>
 
-int main() {
+int main(int argc, char* argv[]) {
     std::cout << std::unitbuf;
+    const bool producerConsumer = argc == 2 && std::string_view(argv[1]) == "--producer-consumer";
     const std::array programFiles{
         OSDESIGN_EXAMPLES_DIR "/fcfs_cpu.txt",   OSDESIGN_EXAMPLES_DIR "/fcfs_io.txt",
         OSDESIGN_EXAMPLES_DIR "/fcfs_read.txt",  OSDESIGN_EXAMPLES_DIR "/fcfs_yield.txt",
@@ -18,9 +21,18 @@ int main() {
 
     Core core;
     CPU cpu;
-    std::vector<Process> processes(programFiles.size());
+    std::vector<Process> processes(producerConsumer ? 2 : programFiles.size());
+    std::vector<int> items;
+    for (int value = 1; value <= 20; ++value) {
+        items.push_back(value);
+    }
+    std::vector<int> produced;
+    std::vector<int> consumed;
+    if (producerConsumer) {
+        std::cout << "生产者—消费者：容量=1，mutex=1 full=0 empty=1，生产20轮\n";
+    }
 
-    for (std::size_t i = 0; i < programFiles.size(); ++i) {
+    for (std::size_t i = 0; i < processes.size(); ++i) {
         Process& process = processes[i];
         if (core.createProcess(process.pcb) != Core::SUCCESS) {
             std::cerr << "创建失败：没有空白 PCB\n";
@@ -28,10 +40,26 @@ int main() {
         }
         PCB* pcb = process.pcb;
         pcb->process = &process;
-        pcb->name = programFiles[i];
-        if (core.loadfile(&process, programFiles[i]) != Core::SUCCESS) {
-            std::cerr << "加载失败：" << programFiles[i] << '\n';
-            return 1;
+        if (producerConsumer) {
+            // 消费者先运行以展示空缓冲区等待，消费间隔用于展示满缓冲区等待。
+            pcb->name = i == 0 ? "consumer" : "producer";
+            for (int value : items) {
+                const std::vector<std::string> lines =
+                    i == 0 ? std::vector<std::string>{"P 1", "P 0", "ACCESS 0",
+                                                      "V 0", "V 2", "COMPUTE 12"}
+                           : std::vector<std::string>{
+                                 "P 2", "P 0", "WRITE 0 " + std::to_string(value), "V 0", "V 1"};
+                for (const auto& line : lines) {
+                    process.programs.push_back(Instruction::parseInstruction(line));
+                }
+            }
+            process.programs.push_back({Instruction::Exit, 0});
+        } else {
+            pcb->name = programFiles[i];
+            if (core.loadfile(&process, programFiles[i]) != Core::SUCCESS) {
+                std::cerr << "加载失败：" << programFiles[i] << '\n';
+                return 1;
+            }
         }
         core.setProcessReady(pcb);
         std::cout << "[t=0 PID=" << pcb->pid << "] CREATING → READY file=" << pcb->name
@@ -62,7 +90,9 @@ int main() {
                               ? Instruction{Instruction::Exit, 0}
                               : pcb->process->programs[pcb->programCounter];
             if (instruction.type == Instruction::COMPUTE ||
-                instruction.type == Instruction::ACCESS || instruction.type == Instruction::WRITE) {
+                instruction.type == Instruction::ACCESS || instruction.type == Instruction::WRITE ||
+                instruction.type == Instruction::JUMP || instruction.type == Instruction::P ||
+                instruction.type == Instruction::V) {
                 break;
             }
 
@@ -105,7 +135,18 @@ int main() {
         if (pcb == nullptr) {
             continue;
         }
-        if (cpu.execute(instruction) != CPU::CONTINUE) {
+        Core::Semaphore* semaphore = nullptr;
+        PCB* waiter = nullptr;
+        const std::array semaphoreNames{"mutex", "full", "empty"};
+        if (instruction.type == Instruction::P || instruction.type == Instruction::V) {
+            const std::array semaphores{&cpu.mutex, &cpu.full, &cpu.empty};
+            semaphore = semaphores[instruction.argument];
+            if (instruction.type == Instruction::V && !semaphore->PCBlist.empty()) {
+                waiter = semaphore->PCBlist.front();
+            }
+        }
+        const CPU::State result = cpu.execute(instruction);
+        if (result != CPU::CONTINUE && result != CPU::BLOCKED) {
             std::cerr << "执行失败：PID=" << pcb->pid << " PC=" << pcb->programCounter << '\n';
             return 1;
         }
@@ -113,13 +154,36 @@ int main() {
         std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid << "] ";
         if (instruction.type == Instruction::ACCESS) {
             std::cout << "ACCESS index=" << instruction.argument << " value=" << pcb->lastReadValue;
+            if (producerConsumer) {
+                consumed.push_back(pcb->lastReadValue);
+            }
         } else if (instruction.type == Instruction::WRITE) {
             std::cout << "WRITE index=" << instruction.argument << " value=" << instruction.value;
+            if (producerConsumer) {
+                produced.push_back(instruction.value);
+            }
+        } else if (instruction.type == Instruction::JUMP) {
+            std::cout << "JUMP target=" << instruction.argument;
+        } else if (semaphore != nullptr) {
+            std::cout << (instruction.type == Instruction::P ? "P " : "V ")
+                      << semaphoreNames[instruction.argument] << " value=" << semaphore->value;
         } else {
             std::cout << "COMPUTE remaining=" << pcb->instructionRemainingTicks;
         }
         std::cout << " PC=" << pcb->programCounter << '\n';
-        core.RR(&cpu);
+        if (waiter != nullptr && waiter->state == PCB::READY) {
+            std::cout << "[t=" << CLOCK::t << " PID=" << waiter->pid
+                      << "] BLOCK → READY semaphore=" << semaphoreNames[instruction.argument]
+                      << '\n';
+        }
+        if (result == CPU::BLOCKED) {
+            std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid
+                      << "] RUNNING → BLOCK semaphore=" << semaphoreNames[instruction.argument]
+                      << '\n';
+            cpu.pcb = nullptr;
+        } else {
+            core.RR(&cpu);
+        }
     }
 
     int cpuTicks = 0;
@@ -132,5 +196,16 @@ int main() {
     std::cout << "SUMMARY finished=" << finished << " CPU=" << cpuTicks << " elapsed=" << CLOCK::t
               << " idle=" << idleTicks << " ready=" << Dispatcher::processes.size()
               << " blocked=" << Core::blockedProcesses.size() << '\n';
+    if (producerConsumer) {
+        if (produced != items || consumed != items || cpu.mutex.value != 1 ||
+            cpu.empty.value != 1 || cpu.full.value != 0 || !cpu.mutex.PCBlist.empty() ||
+            !cpu.empty.PCBlist.empty() || !cpu.full.PCBlist.empty() ||
+            !Dispatcher::processes.empty() || !Core::blockedProcesses.empty()) {
+            std::cerr << "生产者—消费者测试失败：数据顺序或信号量最终状态错误\n";
+            return 1;
+        }
+        std::cout << "PRODUCER_CONSUMER PASS produced=" << produced.size()
+                  << " consumed=" << consumed.size() << " mutex=1 full=0 empty=1\n";
+    }
     return 0;
 }

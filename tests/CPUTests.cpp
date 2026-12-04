@@ -88,10 +88,79 @@ void testSharedBufferInstructions() {
     Dram::buffer[9999] = 0;
 }
 
+void testJumpInstructions() {
+    CPU cpu;
+    PCB pcb;
+    Process process;
+    pcb.state = PCB::RUNNING;
+    pcb.process = &process;
+    process.pcb = &pcb;
+    process.programs = {{Instruction::JUMP, 2}, {Instruction::Exit, 7}, {Instruction::JUMP, 0}};
+    cpu.pcb = &pcb;
+
+    if (cpu.execute(process.programs[pcb.programCounter]) != CPU::CONTINUE ||
+        pcb.programCounter != 2 || pcb.CPUTime != 1 ||
+        cpu.execute(process.programs[pcb.programCounter]) != CPU::CONTINUE ||
+        pcb.programCounter != 0 || pcb.CPUTime != 2 || pcb.state != PCB::RUNNING) {
+        throw std::runtime_error("JUMP 未正确向前或向后跳转，或未消耗一个 tick");
+    }
+    for (int target : {-1, 3, 100}) {
+        if (cpu.execute({Instruction::JUMP, target}) != CPU::ERROR || pcb.programCounter != 0 ||
+            pcb.CPUTime != 2 || pcb.state != PCB::RUNNING) {
+            throw std::runtime_error("越界 JUMP 未被拒绝或改变了执行状态");
+        }
+    }
+    pcb.instructionRemainingTicks = 1;
+    if (cpu.execute({Instruction::JUMP, 0}) != CPU::ERROR || pcb.CPUTime != 2 ||
+        pcb.programCounter != 0 || pcb.instructionRemainingTicks != 1) {
+        throw std::runtime_error("JUMP 不应打断尚未完成的计算指令");
+    }
+    pcb.instructionRemainingTicks = 0;
+    pcb.process = nullptr;
+    if (cpu.execute({Instruction::JUMP, 0}) != CPU::ERROR || pcb.CPUTime != 2 ||
+        pcb.programCounter != 0) {
+        throw std::runtime_error("JUMP 应拒绝缺少程序的进程");
+    }
+    pcb.process = &process;
+    process.programs.clear();
+    if (cpu.execute({Instruction::JUMP, 0}) != CPU::ERROR || pcb.CPUTime != 2 ||
+        pcb.programCounter != 0) {
+        throw std::runtime_error("JUMP 应拒绝空程序中的目标");
+    }
+
+    Core core;
+    PCB other;
+    Process otherProcess;
+    other.state = PCB::READY;
+    other.process = &otherProcess;
+    otherProcess.pcb = &other;
+    process.programs = {{Instruction::JUMP, 0}};
+    Dispatcher::addProcess(otherProcess);
+    for (int tick = 0; tick < core.timeQuantum; ++tick) {
+        if (cpu.execute(process.programs[pcb.programCounter]) != CPU::CONTINUE) {
+            throw std::runtime_error("JUMP 自循环执行失败");
+        }
+        core.RR(&cpu);
+    }
+    if (cpu.pcb != nullptr || pcb.state != PCB::READY || pcb.programCounter != 0 ||
+        pcb.CPUTime != 2 + core.timeQuantum) {
+        throw std::runtime_error("JUMP 自循环未在时间片耗尽时被抢占");
+    }
+    cpu.contextShifter();
+    if (cpu.pcb != &other) {
+        throw std::runtime_error("JUMP 自循环阻止了其他进程获得 CPU");
+    }
+    cpu.contextShifter();
+    if (cpu.pcb != &pcb || pcb.programCounter != 0 || !Dispatcher::processes.empty()) {
+        throw std::runtime_error("抢占后未保留 JUMP 的目标位置");
+    }
+}
+
 int main() {
     try {
         testDispatcherSwitching();
         testSharedBufferInstructions();
+        testJumpInstructions();
         CPU cpu;
         if (cpu.execute({Instruction::COMPUTE, 1}) != CPU::ERROR) {
             throw std::runtime_error("空闲 CPU 不应执行指令");

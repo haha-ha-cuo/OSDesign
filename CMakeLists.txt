@@ -4,8 +4,7 @@ project(OSDesign)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(OSDesign
-        main.cpp
+set(OSDESIGN_SOURCES
         src/Process.cpp
         src/Dram.cpp
         src/Core.cpp
@@ -16,12 +15,29 @@ add_executable(OSDesign
         src/Dispatcher.cpp
 )
 
+add_executable(OSDesign main.cpp ${OSDESIGN_SOURCES})
+
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 target_compile_definitions(OSDesign PRIVATE
         OSDESIGN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests)
+        add_executable(${test_name} tests/${test_name}.cpp ${OSDESIGN_SOURCES})
+        target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        add_test(NAME ${test_name} COMMAND ${test_name})
+    endforeach()
+    add_test(NAME RRIntegration
+            COMMAND ${CMAKE_COMMAND}
+            -DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RRIntegration.cmake")
+    add_test(NAME ProducerConsumerIntegration COMMAND OSDesign --producer-consumer)
+    set_tests_properties(ProducerConsumerIntegration PROPERTIES TIMEOUT 90)
+endif()
 
 if(NOT CLANG_FORMAT_EXECUTABLE)
     find_program(CLANG_FORMAT_EXECUTABLE
