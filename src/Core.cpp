@@ -118,6 +118,5 @@ void Core::RR(CPU* cpu) {
     if (sliceUsed >= timeQuantum) {
         setProcessReady(cpu->pcb);
         cpu->pcb = nullptr;
-        std::cout << "抢占" << std::endl;
     }
 }

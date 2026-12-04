@@ -35,7 +35,7 @@ if(BUILD_TESTING)
             COMMAND ${CMAKE_COMMAND}
             -DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/RRIntegration.cmake")
-    add_test(NAME ProducerConsumerIntegration COMMAND OSDesign --producer-consumer)
+    add_test(NAME ProducerConsumerIntegration COMMAND OSDesign)
     set_tests_properties(ProducerConsumerIntegration PROPERTIES TIMEOUT 90)
 endif()
 
