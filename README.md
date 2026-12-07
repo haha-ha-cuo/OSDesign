@@ -60,7 +60,7 @@ OSDesign/
 │   │   ├── process/   # 进程和就绪队列调度
 │   │   ├── program/   # 指令定义与解析
 │   │   └── resource/  # 资源管理与死锁处理
-│   └── scenarios/     # 默认调度与生产者—消费者演示
+│   └── scenarios/     # RR 调度与生产者—消费者演示
 ├── examples/          # 演示用的指令文件
 ├── tests/             # 单元测试与集成测试
 └── docs/              # 设计文档与流程图

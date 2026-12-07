@@ -8,7 +8,6 @@
 
 #include <array>
 #include <iostream>
-#include <string>
 #include <vector>
 
 namespace scenarios {
@@ -20,37 +19,31 @@ int runDemo(bool producerConsumer) {
         OSDESIGN_EXAMPLES_DIR "/fcfs_read.txt",  OSDESIGN_EXAMPLES_DIR "/fcfs_yield.txt",
         OSDESIGN_EXAMPLES_DIR "/fcfs_mixed.txt",
     };
+    const std::array producerConsumerFiles{OSDESIGN_EXAMPLES_DIR "/consumer.txt",
+                                           OSDESIGN_EXAMPLES_DIR "/producer.txt"};
 
     Core core;
     CPU cpu;
     std::vector<Process> processes(producerConsumer ? 2 : programFiles.size());
     std::vector<int> items;
-    for (int value = 1; value <= 20; ++value) {
-        items.push_back(value);
+    for (int round = 0; round < 10; ++round) {
+        items.push_back(11);
+        items.push_back(22);
     }
     std::vector<int> produced;
     std::vector<int> consumed;
+    std::array<int, 2> completedLoops{};
+    std::array<int, 3> semaphoreWaits{};
     if (producerConsumer) {
-        std::cout << "生产者—消费者：容量=1，mutex=1 full=0 empty=1，生产20轮\n";
+        cpu.empty.value = 2;
+        std::cout << "生产者—消费者：容量=2，mutex=1 full=0 empty=2，各完成20次读写\n"
+                  << "P/V 参数：0=mutex，1=full，2=empty；持锁 COMPUTE 6，时间片=5\n";
     }
 
     for (std::size_t i = 0; i < processes.size(); ++i) {
         Process& process = processes[i];
-        const char* name = producerConsumer ? (i == 0 ? "consumer" : "producer") : programFiles[i];
-        if (producerConsumer) {
-            // 消费者先运行以展示空缓冲区等待，消费间隔用于展示满缓冲区等待。
-            for (int value : items) {
-                const std::vector<std::string> lines =
-                    i == 0 ? std::vector<std::string>{"P 1", "P 0", "ACCESS 0",
-                                                      "V 0", "V 2", "COMPUTE 12"}
-                           : std::vector<std::string>{
-                                 "P 2", "P 0", "WRITE 0 " + std::to_string(value), "V 0", "V 1"};
-                for (const auto& line : lines) {
-                    process.programs.push_back(Instruction::parseInstruction(line));
-                }
-            }
-            process.programs.push_back({Instruction::Exit, 0});
-        } else if (core.loadfile(&process, name) != Core::SUCCESS) {
+        const char* name = producerConsumer ? producerConsumerFiles[i] : programFiles[i];
+        if (core.loadfile(&process, name) != Core::SUCCESS) {
             std::cerr << "加载失败：" << name << '\n';
             return 1;
         }
@@ -87,7 +80,10 @@ int runDemo(bool producerConsumer) {
             }
 
             PCB* pcb = cpu.pcb;
-            instruction = pcb->programCounter == pcb->process->programs.size()
+            // 每次 JUMP 前完成两个槽位的操作；演示在十次完整循环后注入 EXIT。
+            const bool roundsComplete =
+                producerConsumer && completedLoops[pcb == processes[0].pcb ? 0 : 1] == 10;
+            instruction = roundsComplete || pcb->programCounter == pcb->process->programs.size()
                               ? Instruction{Instruction::Exit, 0}
                               : pcb->process->programs[pcb->programCounter];
             if (instruction.type == Instruction::COMPUTE ||
@@ -169,6 +165,10 @@ int runDemo(bool producerConsumer) {
             }
         } else if (instruction.type == Instruction::JUMP) {
             std::cout << "JUMP target=" << instruction.argument;
+            if (producerConsumer) {
+                const int loops = ++completedLoops[pcb == processes[0].pcb ? 0 : 1];
+                std::cout << " loops=" << loops << "/10";
+            }
         } else if (semaphore != nullptr) {
             std::cout << (instruction.type == Instruction::P ? "P " : "V ")
                       << semaphoreNames[instruction.argument] << " value=" << semaphore->value;
@@ -182,6 +182,7 @@ int runDemo(bool producerConsumer) {
                       << '\n';
         }
         if (result == CPU::BLOCKED) {
+            ++semaphoreWaits[instruction.argument];
             std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid
                       << "] RUNNING → BLOCK semaphore=" << semaphoreNames[instruction.argument]
                       << '\n';
@@ -211,14 +212,20 @@ int runDemo(bool producerConsumer) {
               << " partitions=" << partitions.size() << '\n';
     if (producerConsumer) {
         if (produced != items || consumed != items || cpu.mutex.value != 1 ||
-            cpu.empty.value != 1 || cpu.full.value != 0 || !cpu.mutex.PCBlist.empty() ||
+            cpu.empty.value != 2 || cpu.full.value != 0 || !cpu.mutex.PCBlist.empty() ||
             !cpu.empty.PCBlist.empty() || !cpu.full.PCBlist.empty() ||
-            !Dispatcher::processes.empty() || !Core::blockedProcesses.empty()) {
-            std::cerr << "生产者—消费者测试失败：数据顺序或信号量最终状态错误\n";
+            !Dispatcher::processes.empty() || !Core::blockedProcesses.empty() ||
+            completedLoops != std::array{10, 10} || semaphoreWaits[Core::MUTEX] == 0 ||
+            semaphoreWaits[Core::FULL] == 0 || semaphoreWaits[Core::EMPTY] == 0) {
+            std::cerr << "生产者—消费者测试失败：数据、循环、竞争或信号量最终状态错误\n";
             return 1;
         }
         std::cout << "PRODUCER_CONSUMER PASS produced=" << produced.size()
-                  << " consumed=" << consumed.size() << " mutex=1 full=0 empty=1\n";
+                  << " consumed=" << consumed.size() << " mutex=1 full=0 empty=2"
+                  << " jumps=" << completedLoops[0] + completedLoops[1]
+                  << " mutex_waits=" << semaphoreWaits[Core::MUTEX]
+                  << " full_waits=" << semaphoreWaits[Core::FULL]
+                  << " empty_waits=" << semaphoreWaits[Core::EMPTY] << '\n';
     }
     return 0;
 }

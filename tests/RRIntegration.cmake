@@ -1,5 +1,5 @@
 execute_process(
-        COMMAND "${OSDESIGN_EXECUTABLE}"
+        COMMAND "${OSDESIGN_EXECUTABLE}" --rr
         RESULT_VARIABLE result
         OUTPUT_VARIABLE output
         ERROR_VARIABLE error
