@@ -38,7 +38,8 @@ foreach(line IN ITEMS
         "PROCESS PID=3 state=END CPU=2 exit=0"
         "PROCESS PID=4 state=END CPU=3 exit=0"
         "PROCESS PID=5 state=END CPU=2 exit=7"
-        "SUMMARY finished=5 CPU=16 elapsed=17 idle=1 ready=0 blocked=0")
+        "SUMMARY finished=5 CPU=16 elapsed=17 idle=1 ready=0 blocked=0"
+        "MEMORY privateFree=16 partitions=1")
     string(FIND "${output}" "${line}" position)
     if(position EQUAL -1)
         message(FATAL_ERROR "缺少预期结果：${line}\n${output}")

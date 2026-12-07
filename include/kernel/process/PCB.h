@@ -1,7 +1,7 @@
 #ifndef OSDESIGN_PCB_H
 #define OSDESIGN_PCB_H
 
-#include "FCB.h"
+#include "kernel/process/FCB.h"
 #include <cstddef>
 #include <fstream>
 #include <string>

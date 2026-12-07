@@ -1,6 +1,6 @@
-#include "Core.h"
-#include "Instruction.h"
-#include "Process.h"
+#include "kernel/core/Core.h"
+#include "kernel/process/Process.h"
+#include "kernel/program/Instruction.h"
 
 #include <chrono>
 #include <filesystem>
@@ -64,12 +64,14 @@ int main() {
                                        "COMPUTE 2 extra",
                                        "ACCESS",
                                        "ACCESS -1",
+                                       "ACCESS 10000",
                                        "ACCESS text",
                                        "ACCESS 1.5",
                                        "ACCESS 0 extra",
                                        "WRITE",
                                        "WRITE 0",
                                        "WRITE -1 42",
+                                       "WRITE 10000 42",
                                        "WRITE 0 text",
                                        "WRITE 0 1.5",
                                        "WRITE 0 999999999999999999999",

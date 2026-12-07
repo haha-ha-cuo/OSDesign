@@ -5,17 +5,25 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(OSDESIGN_SOURCES
-        src/Process.cpp
-        src/Dram.cpp
-        src/Core.cpp
-        src/CLOCK.cpp
-        src/CPU.cpp
-        src/IO.cpp
-        src/Instruction.cpp
-        src/Dispatcher.cpp
+        src/kernel/core/CLOCK.cpp
+        src/kernel/core/CPU.cpp
+        src/kernel/core/Core.cpp
+        src/kernel/core/IO.cpp
+        src/kernel/memory/Dram.cpp
+        src/kernel/process/Dispatcher.cpp
+        src/kernel/process/Process.cpp
+        src/kernel/program/Instruction.cpp
 )
 
-add_executable(OSDesign main.cpp ${OSDESIGN_SOURCES})
+add_library(osdesign_modules STATIC
+        src/kernel/ipc/IpcManager.cpp
+        src/kernel/memory/MemoryManager.cpp
+        src/kernel/resource/ResourceManager.cpp
+)
+target_include_directories(osdesign_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+add_executable(OSDesign main.cpp src/scenarios/Demo.cpp ${OSDESIGN_SOURCES})
+target_link_libraries(OSDesign PRIVATE osdesign_modules)
 
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -29,8 +37,12 @@ if(BUILD_TESTING)
     foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests)
         add_executable(${test_name} tests/${test_name}.cpp ${OSDESIGN_SOURCES})
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        target_link_libraries(${test_name} PRIVATE osdesign_modules)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
+    add_executable(ModuleTests tests/ModuleTests.cpp)
+    target_link_libraries(ModuleTests PRIVATE osdesign_modules)
+    add_test(NAME ModuleTests COMMAND ModuleTests)
     add_test(NAME RRIntegration
             COMMAND ${CMAKE_COMMAND}
             -DOSDESIGN_EXECUTABLE=$<TARGET_FILE:OSDesign>

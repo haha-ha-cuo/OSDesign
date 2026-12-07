@@ -1,9 +1,10 @@
 #ifndef OSDESIGN_OS_H
 #define OSDESIGN_OS_H
-#include "Dram.h"
-#include "IO.h"
-#include "PCB.h"
-#include "Process.h"
+#include "kernel/core/IO.h"
+#include "kernel/ipc/IpcManager.h"
+#include "kernel/memory/Dram.h"
+#include "kernel/process/PCB.h"
+#include "kernel/process/Process.h"
 #include <list>
 #include <queue>
 #include <string>
@@ -21,11 +22,15 @@ public:
         int value;
         std::list<PCB*> PCBlist;
     } Semaphore;
-    State createProcess(PCB*& pcb);
+    // 创建 PCB 并预留指定数量的私有内存单元；失败时 pcb 为空。
+    State createProcess(PCB*& pcb, int memoryUnits = 1);
     State createChildProcess(PCB* pcb);
+    // 回收由本 Core 创建且已处于 END 状态的进程的私有内存和 IPC 引用，保留 PCB 供统计。
+    State releaseProcessMemory(const PCB& pcb);
     State setProcessReady(PCB* pcb);
     State loadfile(Process* process, const std::string& filename);
     Dram dram;
+    IpcManager ipc;
     int pid_ = 1;
     int allocatePid() { return pid_++; }
     inline static std::queue<PCB*> blockedProcesses;

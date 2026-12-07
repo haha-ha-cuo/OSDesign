@@ -1,5 +1,5 @@
-#include "../include/CLOCK.h"
-#include "Core.h"
+#include "kernel/core/CLOCK.h"
+#include "kernel/core/Core.h"
 
 #include <iostream>
 #include <thread>

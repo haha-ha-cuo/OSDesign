@@ -1,8 +1,8 @@
 #ifndef OSDESIGN_PROCESS_H
 #define OSDESIGN_PROCESS_H
 
-#include "Instruction.h"
-#include "PCB.h"
+#include "kernel/process/PCB.h"
+#include "kernel/program/Instruction.h"
 #include <vector>
 
 class Process {

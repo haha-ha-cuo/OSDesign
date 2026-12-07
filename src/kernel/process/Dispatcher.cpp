@@ -1,4 +1,4 @@
-#include "../include/Dispatcher.h"
+#include "kernel/process/Dispatcher.h"
 
 std::queue<Process> Dispatcher::processes;
 
