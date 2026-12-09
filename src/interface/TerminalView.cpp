@@ -1,5 +1,6 @@
 #include "interface/TerminalView.h"
 
+#include "interface/ModuleCommands.h"
 #include "interface/Theme.h"
 
 #include <algorithm>
@@ -23,8 +24,9 @@ using ftxui::vbox;
 constexpr int kVisibleLines = 32;
 constexpr int kMaxTerminalLines = 2000;
 
-const char* const kCommands[] = {"help", "ps",   "inspect", "run",   "ls",   "cd",
-                                 "pwd",  "tick", "status",  "clear", "echo", "whoami"};
+const char* const kCommands[] = {"help", "ps",     "inspect",  "run",  "ls",     "cd",  "pwd",
+                                 "tick", "status", "clear",    "echo", "whoami", "fs",  "thread",
+                                 "ipc",  "pipe",   "resource", "mem",  "memlab", "disk"};
 
 std::string RemoveLastGlyph(std::string value) {
     if (value.empty()) return value;
@@ -111,7 +113,8 @@ void PrintHelp(AppState& state) {
     AppendTerminal(state, "  tick [n]          推进 n 个 tick");
     AppendTerminal(state, "  status            显示系统状态");
     AppendTerminal(state, "  clear             清空终端");
-    AppendTerminal(state, "示例：run producer.txt、inspect 102");
+    AppendTerminal(state, "示例：run /examples/producer.txt、inspect 2");
+    PrintModuleHelp(state);
 }
 
 void ListDirectory(AppState& state, std::string_view argument) {
@@ -136,7 +139,12 @@ void ChangeDirectory(AppState& state, std::string_view argument) {
         AppendTerminal(state, "cd: 目录不存在：" + target, true);
         return;
     }
-    state.terminalPwd = target;
+    const auto status = state.files->chdir(target, 0);
+    if (status != FileSystem::Status::Ok) {
+        AppendTerminal(state, FileStatusText(status), true);
+        return;
+    }
+    state.files->getcwd(0, state.terminalPwd);
 }
 
 void RunProgram(AppState& state, std::string_view argument) {
@@ -189,7 +197,7 @@ void PrintStatus(AppState& state) {
 
 std::string TerminalPrompt(const AppState& state) {
     const std::string& pwd = state.terminalPwd;
-    return "student@os " + (pwd == "/home/student" ? std::string("~") : pwd) + " % ";
+    return "console@os " + (pwd == "/home/student" ? std::string("~") : pwd) + " % ";
 }
 
 void AppendTerminal(AppState& state, std::string textValue, bool error) {
@@ -216,12 +224,16 @@ void ExecuteTerminalCommand(AppState& state, std::string_view command) {
     }
     if (line.empty()) return;
 
+    if (ExecuteModuleCommand(state, line)) return;
+
     const std::vector<std::string> words = SplitWords(line);
     const std::string& name = words.front();
     const std::string argument = words.size() > 1 ? words[1] : "";
 
     if (name == "help") {
-        PrintHelp(state);
+        if (argument.empty()) PrintHelp(state);
+        else
+            PrintModuleHelp(state, argument);
     } else if (name == "clear") {
         state.terminalLines.clear();
     } else if (name == "ps") {
@@ -275,7 +287,7 @@ void ExecuteTerminalCommand(AppState& state, std::string_view command) {
     } else if (name == "echo") {
         AppendTerminal(state, RestAfterFirstWord(line));
     } else if (name == "whoami") {
-        AppendTerminal(state, "student");
+        AppendTerminal(state, "系统控制台（PID 0）");
     } else {
         AppendTerminal(state, "command not found: " + name + "；输入 help 查看可用命令", true);
     }

@@ -95,6 +95,25 @@ FileSystem::Status FileSystem::write(FCB* handle, int pid, std::string_view data
     }
     return status;
 }
+FileSystem::Status FileSystem::truncate(FCB* handle, int pid) {
+    const std::size_t index = handleIndex(handle, pid);
+    if (index == static_cast<std::size_t>(INVALID)) return Status::BadHandle;
+    FCB* file = openFiles_[index];
+    if (!file->writable) return Status::PermissionDenied;
+    Inode& value = inodes_[file->ino];
+    freeInodeBlocks(file->ino);
+    data_[file->ino].clear();
+    value.size = 0;
+    for (auto* opened : openFiles_) {
+        if (opened->ino != file->ino) continue;
+        opened->size = 0;
+        opened->offset = 0;
+        opened->startBlock = value.start;
+        opened->blockCount = value.blockCount;
+        opened->indexBlock = value.indexBlock;
+    }
+    return Status::Ok;
+}
 FileSystem::Status FileSystem::seek(FCB* handle, int pid, std::size_t offset) {
     const std::size_t index = handleIndex(handle, pid);
     if (index == static_cast<std::size_t>(INVALID)) return Status::BadHandle;

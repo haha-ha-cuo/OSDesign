@@ -610,7 +610,8 @@ void AppComponent::ConfirmDeleteFile() {
 }
 
 void AppComponent::SaveEditor() {
-    SaveFileContent(state_, state_.dialog.path, state_.dialog.lines);
+    if (!SaveFileContent(state_, state_.dialog.path, state_.dialog.lines, state_.dialog.error))
+        return;
     state_.explorerNotice = "已保存 " + BaseName(state_.dialog.path);
     CloseDialog();
 }
@@ -659,7 +660,7 @@ Element AppComponent::RenderHelpDialog() const {
     section("活动监视器");
     body.push_back(theme::KeyHint("↑/↓", "选择进程；Tab 进入图标操作栏"));
     body.push_back(theme::KeyHint("Enter / 双击", "打开进程详情；单击选择进程"));
-    body.push_back(theme::KeyHint("n / s / w", "新建 / 挂起 / 唤醒进程"));
+    body.push_back(theme::KeyHint("n / s / w", "新建；挂起/激活原语尚未实现"));
     body.push_back(theme::KeyHint("x", "结束进程（需确认）"));
     body.push_back(theme::KeyHint("r / .", "运行或暂停模拟 / 单步推进"));
     body.push_back(theme::KeyHint("F2", "调度设置；确认后重置实验"));

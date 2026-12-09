@@ -2,6 +2,8 @@
 #define OSDESIGN_INTERFACE_MODEL_H
 
 #include "interface/KernelSession.h"
+#include "kernel/fs/FileSystem.h"
+#include "kernel/resource/ResourceManager.h"
 #include <deque>
 #include <map>
 #include <memory>
@@ -45,7 +47,7 @@ struct ProcessInfo {
     int pid = 0;
     int ppid = 0;
     std::string name;
-    std::string state; // 运行、就绪、等待、挂起
+    std::string state; // 运行、就绪、等待、结束
     int cpuTime = 0;
     int memoryUnits = 0;
     int pc = 0;
@@ -74,9 +76,8 @@ struct FileEntry {
     int size = 0;
     std::string content;
     std::string allocation; // 连续、链接、索引
-    std::string blocks; // 展示用块号，例如 "[8, 9]"
+    std::string blocks; // 内核返回的起始块或索引块
     std::string access; // 读写、只读
-    int diskBlocks = 0;
 };
 
 struct TerminalLine {
@@ -120,18 +121,23 @@ struct AppState {
     std::vector<LogEntry> logs;
 
     int memoryUsedUnits = 0;
-    int memoryTotalUnits = 16;
+    int memoryTotalUnits = Dram::privateMemoryUnits;
 
+    std::unique_ptr<FileSystem> files = std::make_unique<FileSystem>();
+    FileAllocation defaultFileAllocation = FileAllocation::Indexed;
+    // 仅供渲染的文件系统快照，由 RefreshFileState 更新。
     std::map<std::string, std::vector<FileEntry>> directories;
+    std::unique_ptr<MemoryManager> memoryLab;
+    std::unique_ptr<ResourceManager> resources;
     std::string cwd = "/examples";
     int selectedLocation = 0;
     int selectedFile = 2;
     int explorerPane = 1; // 0 位置，1 文件列表
     std::string explorerNotice;
 
-    int diskUsedBlocks = 24;
-    static constexpr int diskTotalBlocks = 64;
-    static constexpr int diskBlockSize = 128;
+    int diskUsedBlocks = 0;
+    static constexpr int diskTotalBlocks = FileSystem::BLOCK_COUNT;
+    static constexpr int diskBlockSize = FileSystem::BLOCK_SIZE;
 
     std::vector<TerminalLine> terminalLines;
     std::string terminalInput;
@@ -186,7 +192,15 @@ const FileEntry* SelectedFile(const AppState& state);
 bool CreateFile(AppState& state, std::string_view directory, std::string name, bool directoryEntry,
                 std::string& error);
 bool DeleteFile(AppState& state, std::string_view path, std::string& error);
-void SaveFileContent(AppState& state, std::string_view path, const std::vector<std::string>& lines);
+bool SaveFileContent(AppState& state, std::string_view path, const std::vector<std::string>& lines,
+                     std::string& error);
+const char* FileStatusText(FileSystem::Status status);
+const char* FileAllocationText(FileAllocation method);
+void RefreshFileState(AppState& state);
+FileSystem::Status ReadFileContent(AppState& state, const std::string& path, std::string& content);
+FileSystem::Status WriteFileContent(AppState& state, const std::string& path,
+                                    std::string_view content, std::size_t offset = 0,
+                                    bool truncate = false);
 
 std::vector<std::pair<std::string, int>> FlattenDirectories(const AppState& state);
 int LocationIndexOfPath(const AppState& state, std::string_view path);

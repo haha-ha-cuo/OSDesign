@@ -89,7 +89,9 @@ void TestMonitorClicks() {
     ClickLabel(app, "consumer");
     Require(app.state().selectedPid == 2, "点击进程行未选择对应 PID");
     ClickLabel(app, " || ");
-    Require(interface::SelectedProcess(app.state())->state == "挂起", "挂起按钮未生效");
+    Require(interface::SelectedProcess(app.state())->state == "就绪" &&
+                app.state().logs.back().message.find("未实现") != std::string::npos,
+            "未实现的挂起不应改变 PCB");
     ClickLabel(app, " ▶ ");
     Require(interface::SelectedProcess(app.state())->state == "就绪", "唤醒按钮未生效");
     ClickLabel(app, " ▶ ", 1);
@@ -275,11 +277,12 @@ interface::AppState MakeRrState(int quantum) {
     interface::AppState state;
     state.running = false;
     state.timeQuantum = quantum;
-    interface::FileEntry file;
-    file.name = "fcfs_cpu.txt";
-    file.kind = "程序";
-    file.content = "COMPUTE 1000\nEXIT 0";
-    state.directories["/examples"].push_back(file);
+    state.files->mkdir("/examples", 0);
+    state.files->create("/examples/fcfs_cpu.txt", 0, FileAllocation::Indexed);
+    Require(interface::WriteFileContent(state, "/examples/fcfs_cpu.txt", "COMPUTE 1000\nEXIT 0") ==
+                FileSystem::Status::Ok,
+            "测试程序写入失败");
+    interface::RefreshFileState(state);
     for (int pid = 1; pid <= 3; ++pid) {
         std::string error;
         Require(interface::AddProcess(state, "rr_" + std::to_string(pid), "/examples/fcfs_cpu.txt",
@@ -362,7 +365,7 @@ void TestUiRoundRobin() {
     Require(solo.processes.front().cpuTime == 7 && solo.processes.front().state == "运行" &&
                 solo.kernel->readyPids().empty() && solo.kernel->sliceUsed() == 1,
             "仅一个进程时换片导致空转或重复入队");
-    solo.kernel->Suspend(1);
+    interface::RemoveProcess(solo, 1);
     interface::SyncKernelState(solo);
     interface::AdvanceTick(solo);
     Require(!solo.cpuBusyWindow.back() && solo.kernel->sliceUsed() == 0,
@@ -382,12 +385,11 @@ void TestUiReadyQueueChanges() {
     interface::AdvanceTick(state);
     monitor.OnEvent(state, ftxui::Event::Character('s'));
     monitor.OnEvent(state, ftxui::Event::Character('w'));
-    Require(state.kernel->readyPids() == std::deque<int>({2, 3, 1}) &&
-                state.kernel->sliceUsed() == 0,
-            "挂起后唤醒未加入队尾，或保留了旧时间片");
+    Require(state.kernel->readyPids() == std::deque<int>({2, 3}) && state.kernel->sliceUsed() == 1,
+            "未实现的挂起/激活不应影响调度队列");
     interface::AdvanceTick(state);
-    Require(state.kernel->runningPid() == 2 && state.kernel->sliceUsed() == 1,
-            "唤醒进程插队或下一个进程继承了旧时间片");
+    Require(state.kernel->runningPid() == 2 && state.kernel->sliceUsed() == 0,
+            "未按真实时间片切换");
     interface::RemoveProcess(state, 2);
     interface::RemoveProcess(state, 1);
     Require(state.kernel->readyPids() == std::deque<int>({3}) && state.kernel->sliceUsed() == 0,
@@ -418,7 +420,7 @@ void TestCpuHistory() {
     interface::RemoveProcess(state, 3);
     for (int tick = 0; tick < 3; ++tick)
         interface::AdvanceTick(state);
-    state.kernel->Suspend(1);
+    interface::RemoveProcess(state, 1);
     interface::SyncKernelState(state);
     interface::AdvanceTick(state);
     Require(state.cpuUsageHistory == std::deque<double>({100.0, 100.0, 100.0, 75.0}),
@@ -571,7 +573,7 @@ int main() {
         Require(state.processes.size() == 4, "默认进程数量错误");
         Require(state.selectedPid == 1, "默认选中进程错误");
         Require(state.cwd == "/examples", "默认目录错误");
-        Require(state.selectedFile == 2, "默认选中文件错误");
+        Require(interface::SelectedFile(state)->name == "producer.txt", "默认选中文件错误");
         Require(interface::CpuPercent(state) == 0, "CPU 采样窗口占用率错误");
         Require(interface::MemoryPercent(state) == 25, "内存占用率错误");
         Require(state.cpuBusyWindow.empty(), "启动前不应有伪造的 CPU 采样");
@@ -588,21 +590,22 @@ int main() {
         const auto explorerText = RenderElement(explorer.Render(state));
         for (const std::string label :
              {"位置", "模拟磁盘", "examples / 5 个项目", "producer.txt", "预览 / producer.txt",
-              "/examples/producer.txt", "[ 新建文件 ]", "3 KiB / 8 KiB"}) {
+              "/examples/producer.txt", "[ 新建文件 ]", "64 KiB"}) {
             RequireContains(explorerText, label, "文件资源管理器");
         }
 
         interface::TerminalView terminal;
         const auto terminalText = RenderElement(terminal.Render(state));
-        RequireContains(terminalText, "student@os ~ %", "终端");
+        RequireContains(terminalText, "console@os ~ %", "终端");
 
         interface::AppComponent app;
         Require(app.OnEvent(AltDigit('2')), "Alt+2 未处理");
         Require(app.state().activeTab == 1, "Alt+2 未切换到文件资源管理器");
-        Require(app.OnEvent(ftxui::Event::ArrowDown), "文件列表下移未处理");
-        Require(app.state().selectedFile == 3, "文件选择未移动");
+        const int initialFile = app.state().selectedFile;
+        Require(app.OnEvent(ftxui::Event::ArrowUp), "文件列表上移未处理");
+        Require(app.state().selectedFile == initialFile - 1, "文件选择未移动");
         const auto fileSelectionText = RenderElement(app.OnRender());
-        RequireContains(fileSelectionText, "预览 / fcfs_cpu.txt", "文件预览");
+        RequireContains(fileSelectionText, "预览 / fcfs_io.txt", "文件预览");
 
         Require(app.OnEvent(AltDigit('3')), "Alt+3 未处理");
         SendText(app, "help");
@@ -653,7 +656,9 @@ int main() {
         fileApp.OnEvent(ftxui::Event::Return);
         Require(interface::FindFile(fileApp.state(), "/examples/test.txt") != nullptr,
                 "新建文件失败");
-        Require(fileApp.state().diskUsedBlocks == 25, "新建文件未占用磁盘块");
+        Require(fileApp.state().diskUsedBlocks ==
+                    (FileSystem::BLOCK_COUNT - fileApp.state().files->freeBlocks()),
+                "文件磁盘统计不是内核值");
 
         interface::AppComponent scheduleApp;
         scheduleApp.OnEvent(ftxui::Event::F2);

@@ -10,11 +10,15 @@ void Require(bool value, const std::string& message) {
 }
 
 int Create(interface::AppState& state, const std::string& source) {
-    interface::FileEntry file;
-    file.name = "program.txt";
-    file.kind = "程序";
-    file.content = source;
-    state.directories["/examples"] = {file};
+    state.files->mkdir("/examples", 0);
+    state.files->unlink("/examples/program.txt", 0);
+    Require(state.files->create("/examples/program.txt", 0, FileAllocation::Indexed) ==
+                FileSystem::Status::Ok,
+            "测试文件创建失败");
+    Require(interface::WriteFileContent(state, "/examples/program.txt", source) ==
+                FileSystem::Status::Ok,
+            "测试文件写入失败");
+    interface::RefreshFileState(state);
     std::string error;
     auto* process = interface::AddProcess(state, "test", "/examples/program.txt", error);
     Require(process != nullptr, error);
@@ -129,13 +133,14 @@ void TestSessionIsolationAndCancellation() {
 void TestLoadingAndCapacity() {
     interface::AppState state;
     Create(state, "COMPUTE 1\nEXIT 0");
-    auto* file = interface::FindFile(state, "/examples/program.txt");
-    file->content = "INVALID 0";
+    interface::WriteFileContent(state, "/examples/program.txt", "INVALID 0");
+    interface::RefreshFileState(state);
     std::string error;
     Require(!interface::AddProcess(state, "bad", "/examples/program.txt", error) &&
                 !error.empty() && state.processes.size() == 1 && state.memoryUsedUnits == 1,
             "加载失败仍创建了进程或占用内存");
-    file->content = "COMPUTE 7\nEXIT 0";
+    interface::WriteFileContent(state, "/examples/program.txt", "COMPUTE 7\nEXIT 0");
+    interface::RefreshFileState(state);
     const int edited = interface::AddProcess(state, "edited", "/examples/program.txt", error)->pid;
     for (int i = 0; i < 15; ++i)
         interface::AdvanceTick(state);

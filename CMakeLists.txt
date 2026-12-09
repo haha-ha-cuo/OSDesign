@@ -42,6 +42,8 @@ add_library(osdesign_interface STATIC
         src/interface/ActivityMonitorView.cpp
         src/interface/App.cpp
         src/interface/FileExplorerView.cpp
+        src/interface/FileModel.cpp
+        src/interface/ModuleCommands.cpp
         src/interface/Model.cpp
         src/interface/KernelSession.cpp
         src/interface/TerminalView.cpp
@@ -85,6 +87,10 @@ if(BUILD_TESTING)
     add_executable(KernelSessionTests tests/KernelSessionTests.cpp)
     target_link_libraries(KernelSessionTests PRIVATE osdesign_interface)
     add_test(NAME KernelSessionTests COMMAND KernelSessionTests)
+
+    add_executable(UiModuleTests tests/UiModuleTests.cpp)
+    target_link_libraries(UiModuleTests PRIVATE osdesign_interface)
+    add_test(NAME UiModuleTests COMMAND UiModuleTests)
 
     add_test(NAME RRIntegration
             COMMAND ${CMAKE_COMMAND}

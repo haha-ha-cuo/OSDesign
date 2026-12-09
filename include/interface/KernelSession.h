@@ -2,8 +2,10 @@
 #define OSDESIGN_INTERFACE_KERNELSESSION_H
 
 #include "kernel/core/CPU.h"
+#include "kernel/process/UserThread.h"
 #include <array>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,7 +17,7 @@ public:
     struct Entry {
         Process process;
         std::string path;
-        bool suspended = false;
+        std::unique_ptr<UserThreadScheduler> threads;
     };
     struct Event {
         int tick;
@@ -29,8 +31,13 @@ public:
                std::string& error);
     // 推进一个时钟 tick，返回实际消耗 CPU 的 PID，空闲返回 0。
     int Step(bool roundRobin, int quantum);
-    bool Suspend(int pid);
-    bool Resume(int pid);
+    int CreateThreadProcess(const std::string& name, const std::string& path,
+                            const std::string& source, std::string& error);
+    int AddThread(int pid, const std::string& name, const std::string& source, std::string& error);
+    bool KillThread(int pid, int tid);
+    bool YieldThread(int pid);
+    IpcManager& ipc() { return core_.ipc; }
+    Dram& memory() { return core_.dram; }
     void Remove(int pid);
     const std::map<int, Entry>& entries() const { return entries_; }
     int tick() const { return tick_; }

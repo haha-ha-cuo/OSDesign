@@ -47,8 +47,8 @@ enum MonitorAction {
     ProcessBase = 1000
 };
 
-const char* const kToolbarLabels[] = {"新建进程", "挂起进程", "唤醒进程",
-                                      "结束进程", "暂停模拟", "单步推进"};
+const char* const kToolbarLabels[] = {"新建进程", "挂起（未实现）", "激活（未实现）",
+                                      "结束进程", "暂停模拟",       "单步推进"};
 
 bool IsCharacter(const Event& event, char lower) {
     if (!event.is_character()) return false;
@@ -246,8 +246,8 @@ Element ProcessPanel(const AppState& state, theme::HitRegions& hits) {
         titleRow.push_back(text(" "));
     };
     addIcon("+", theme::kAccent, 0, focusedIcon);
-    addIcon("||", theme::kText, 1, focusedIcon);
-    addIcon("▶", theme::kText, 2, focusedIcon);
+    addIcon("||", theme::kBorder, 1, focusedIcon);
+    addIcon("▶", theme::kBorder, 2, focusedIcon);
     addIcon("□", theme::kRed, 3, focusedIcon);
     titleRow.push_back(text("│") | ftxui::color(theme::kBorder));
     titleRow.push_back(text(" "));
@@ -542,33 +542,12 @@ void ActivityMonitorView::ActivateToolbar(AppState& state, int index) {
 }
 
 void ActivityMonitorView::SuspendSelected(AppState& state) {
-    ProcessInfo* process = SelectedProcess(state);
-    if (process == nullptr) {
-        AppendLog(state, 0, "没有可挂起的进程");
-        return;
-    }
-    if (process->state != "运行" && process->state != "就绪") {
-        AppendLog(state, process->pid,
-                  "处于" + process->state + "状态，无法挂起；请先唤醒或等待调度");
-        return;
-    }
-    state.kernel->Suspend(process->pid);
-    SyncKernelState(state);
+    AppendLog(state, state.selectedPid, "内核尚未实现进程挂起原语；未改变进程状态");
 }
 
 void ActivityMonitorView::WakeSelected(AppState& state) {
-    ProcessInfo* process = SelectedProcess(state);
-    if (process == nullptr) {
-        AppendLog(state, 0, "没有可唤醒的进程");
-        return;
-    }
-    if (process->state != "挂起") {
-        AppendLog(state, process->pid,
-                  "处于" + process->state + "状态，无需唤醒；只有挂起进程可唤醒");
-        return;
-    }
-    state.kernel->Resume(process->pid);
-    SyncKernelState(state);
+    AppendLog(state, state.selectedPid,
+              "内核尚未实现挂起进程激活原语；I/O 和 P/V 等待由内核自动唤醒");
 }
 
 void ActivityMonitorView::ToggleRunning(AppState& state) {

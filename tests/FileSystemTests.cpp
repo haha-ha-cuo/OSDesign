@@ -126,6 +126,49 @@ void testAllocationMethods() {
     }
 }
 
+void testTruncateAfterRefactor() {
+    for (FileSystem::AllocMethod method :
+         {FileSystem::AllocMethod::Contiguous, FileSystem::AllocMethod::Linked,
+          FileSystem::AllocMethod::Indexed}) {
+        FileSystem fs;
+        const int initialFree = fs.freeBlocks();
+        expect(fs.create("/f", 0, method) == FileSystem::Status::Ok, "create truncate file");
+        FCB* writer = nullptr;
+        expect(fs.open("/f", nullptr, true, true, writer) == FileSystem::Status::Ok,
+               "open truncate writer");
+        expect(fs.write(writer, 0, std::string(3000, 'x')) == FileSystem::Status::Ok,
+               "write truncate file");
+        expect(fs.link("/f", "/alias", 0) == FileSystem::Status::Ok, "link truncate file");
+        FCB* reader = nullptr;
+        expect(fs.open("/alias", nullptr, true, false, reader) == FileSystem::Status::Ok,
+               "open alias reader");
+        expect(fs.seek(reader, 0, 2000) == FileSystem::Status::Ok, "seek alias reader");
+        expect(fs.truncate(writer, 1) == FileSystem::Status::BadHandle, "reject foreign pid");
+        expect(fs.truncate(reader, 0) == FileSystem::Status::PermissionDenied,
+               "reject read-only truncate");
+        expect(fs.truncate(writer, 0) == FileSystem::Status::Ok, "truncate file");
+        expect(fs.freeBlocks() == initialFree, "truncate frees data and index blocks");
+        FileSystem::Stat info;
+        expect(fs.stat("/alias", 0, info) == FileSystem::Status::Ok && info.size == 0 &&
+                   info.linkCount == 2,
+               "truncate preserves hard links");
+        for (const auto* handle : {writer, reader}) {
+            expect(handle->size == 0 && handle->offset == 0 && handle->blockCount == 0 &&
+                       handle->startBlock == FileSystem::INVALID &&
+                       handle->indexBlock == FileSystem::INVALID,
+                   "truncate resets every handle for inode");
+        }
+        std::string content;
+        expect(fs.read(reader, 0, 10, content) == FileSystem::Status::Ok && content.empty(),
+               "truncate clears content");
+        expect(fs.write(writer, 0, "new") == FileSystem::Status::Ok, "write after truncate");
+        expect(fs.read(reader, 0, 10, content) == FileSystem::Status::Ok && content == "new",
+               "alias reads replacement from reset offset");
+        expect(fs.close(reader, nullptr) == FileSystem::Status::Ok, "close alias reader");
+        expect(fs.close(writer, nullptr) == FileSystem::Status::Ok, "close truncate writer");
+    }
+}
+
 void testDiskFull() {
     FileSystem fs;
     fs.format();
@@ -165,6 +208,7 @@ int main() {
         testHardLinkAndDeleteOpen();
         testPermissions();
         testAllocationMethods();
+        testTruncateAfterRefactor();
         testDiskFull();
         testDiskSchedule();
         std::cout << "FileSystemTests PASS\n";

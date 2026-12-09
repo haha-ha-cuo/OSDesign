@@ -100,6 +100,8 @@ public:
     Status read(FCB* handle, int pid, std::size_t count, std::string& out);
     Status write(FCB* handle, int pid, std::string_view data);
     Status seek(FCB* handle, int pid, std::size_t offset);
+    // 清空可写句柄对应的文件并回收数据块，同时重置同 inode 的所有句柄偏移。
+    Status truncate(FCB* handle, int pid);
     Status link(const std::string& oldPath, const std::string& newPath, int pid);
     Status chmod(const std::string& path, int pid, unsigned ownerMode, unsigned otherMode);
     Status stat(const std::string& path, int pid, Stat& out);

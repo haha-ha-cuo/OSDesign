@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,60 +25,6 @@ std::string Lower(std::string value) {
     for (char& ch : value)
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return value;
-}
-
-std::vector<std::string> SplitLines(std::string_view text) {
-    std::vector<std::string> lines;
-    std::string current;
-    for (const char ch : text) {
-        if (ch == '\n') {
-            lines.push_back(current);
-            current.clear();
-        } else if (ch != '\r') {
-            current.push_back(ch);
-        }
-    }
-    if (!current.empty()) lines.push_back(current);
-    return lines;
-}
-
-FileEntry MakeDirectoryEntry(std::string name) {
-    FileEntry entry;
-    entry.name = std::move(name);
-    entry.directory = true;
-    entry.kind = "目录";
-    entry.allocation = "索引";
-    entry.blocks = "—";
-    entry.access = "读写";
-    entry.diskBlocks = 1;
-    return entry;
-}
-
-FileEntry MakeProgramEntry(std::string name, int size, std::string blocks, std::string content) {
-    FileEntry entry;
-    entry.name = std::move(name);
-    entry.kind = "程序";
-    entry.size = size;
-    entry.content = std::move(content);
-    entry.allocation = "索引";
-    entry.blocks = std::move(blocks);
-    entry.access = "读写";
-    entry.diskBlocks = 2;
-    return entry;
-}
-
-FileEntry MakeTextEntry(std::string name, int size, std::string blocks, std::string content,
-                        std::string access = "读写") {
-    FileEntry entry;
-    entry.name = std::move(name);
-    entry.kind = "文本";
-    entry.size = size;
-    entry.content = std::move(content);
-    entry.allocation = "链接";
-    entry.blocks = std::move(blocks);
-    entry.access = std::move(access);
-    entry.diskBlocks = 3;
-    return entry;
 }
 
 void AppendCpuSample(AppState& state, bool busy) {
@@ -130,35 +77,34 @@ const char* SchedulePolicyDetail(SchedulePolicy policy) {
 
 AppState MakeDemoState() {
     AppState state;
-    state.directories["/"] = {MakeDirectoryEntry("examples"), MakeDirectoryEntry("home"),
-                              MakeDirectoryEntry("logs")};
-    state.directories["/examples"] = {
-        MakeProgramEntry("consumer.txt", 192, "[10, 11]", "P 1\nP 0\nACCESS 0\nV 0\nV 2\nJUMP 0"),
-        MakeProgramEntry("producer.txt", 176, "[8, 9]", "P 2\nP 0\nWRITE 0 11\nV 0\nV 1\nJUMP 0"),
-        MakeProgramEntry("fcfs_cpu.txt", 96, "[12]", "COMPUTE 3\nCOMPUTE 2\nCOMPUTE 4\nEXIT 0"),
-        MakeProgramEntry("fcfs_io.txt", 112, "[13]", "COMPUTE 2\nIO 2\nCOMPUTE 1\nEXIT 0"),
-        MakeTextEntry("README.txt", 384, "[14, 15, 16]",
-                      "OSDesign 示例程序\n================\nproducer.txt  生产者\nconsumer.txt  "
-                      "消费者\nfcfs_*.txt    调度演示"),
+    auto check = [](FileSystem::Status status) {
+        if (status != FileSystem::Status::Ok) throw std::runtime_error(FileStatusText(status));
     };
-    state.directories["/home"] = {MakeDirectoryEntry("student")};
-    state.directories["/home/student"] = {
-        MakeTextEntry("notes.txt", 96, "[20]", "OSDesign 实验记录", "只读")};
-    state.directories["/logs"] = {MakeTextEntry("system.log", 160, "[21, 22]",
-                                                "084 consumer READY → RUNNING\n085 producer "
-                                                "P(empty) → 等待")};
-
-    for (auto& file : state.directories["/examples"]) {
-        if (file.kind != "程序") continue;
-        std::ifstream input(std::string(OSDESIGN_EXAMPLES_DIR) + "/" + file.name);
-        file.content.assign(std::istreambuf_iterator<char>(input), {});
-        file.size = static_cast<int>(file.content.size());
+    for (const auto* path : {"/examples", "/home", "/home/student", "/logs"})
+        check(state.files->mkdir(path, 0));
+    for (const auto* name : {"consumer.txt", "producer.txt", "fcfs_cpu.txt", "fcfs_io.txt"}) {
+        std::ifstream input(std::string(OSDESIGN_EXAMPLES_DIR) + "/" + name);
+        if (!input) throw std::runtime_error(std::string("无法读取示例：") + name);
+        const std::string content(std::istreambuf_iterator<char>(input), {});
+        const std::string path = std::string("/examples/") + name;
+        check(state.files->create(path, 0, FileAllocation::Indexed));
+        check(WriteFileContent(state, path, content));
     }
+    check(state.files->create("/examples/README.txt", 0, FileAllocation::Linked));
+    check(WriteFileContent(state, "/examples/README.txt",
+                           "OSDesign 示例程序\n程序内容由内核指令解析器加载。"));
+    check(state.files->create("/home/student/notes.txt", 0, FileAllocation::Linked));
+    check(WriteFileContent(state, "/home/student/notes.txt", "OSDesign 实验记录"));
+    check(state.files->chmod("/home/student/notes.txt", 0, 4, 4));
+    RefreshFileState(state);
     ResetProcessSimulation(state, SchedulePolicy::Rr, 5);
     state.running = true;
 
     state.cwd = "/examples";
-    state.selectedFile = 2; // ../、consumer.txt、producer.txt，对应设计稿的默认选中项
+    // 按名称选择设计稿的默认文件，避免依赖内核目录项的遍历顺序。
+    const auto& entries = DirectoryEntries(state, state.cwd);
+    for (std::size_t index = 0; index < entries.size(); ++index)
+        if (entries[index].name == "producer.txt") state.selectedFile = static_cast<int>(index) + 1;
     state.explorerPane = 1;
     state.terminalPwd = "/home/student";
     SyncLocationSelection(state);
@@ -191,6 +137,24 @@ void SyncKernelState(AppState& state) {
             process->cpuWindow.assign(state.cpuBusyWindow.size(), false);
         }
         const auto& pcb = *entry.process.pcb;
+        if (pcb.state == PCB::END && process->state != "结束" && state.resources)
+            state.resources->removeProcess(pid);
+        process->threads.clear();
+        if (entry.threads) {
+            for (const auto& thread : entry.threads->threads()) {
+                std::string threadState;
+                switch (thread.state) {
+                    case UserThreadScheduler::State::Ready: threadState = "就绪"; break;
+                    case UserThreadScheduler::State::Running:
+                        threadState = pcb.state == PCB::RUNNING ? "运行" : "就绪";
+                        break;
+                    case UserThreadScheduler::State::Finished: threadState = "结束"; break;
+                    case UserThreadScheduler::State::Killed: threadState = "撤销"; break;
+                }
+                process->threads.push_back(
+                    {thread.tid, threadState, static_cast<int>(thread.pc), thread.cpuTicks});
+            }
+        }
         process->name = pcb.name;
         process->ppid = pcb.ppid;
         process->priority = pcb.priority;
@@ -207,8 +171,8 @@ void SyncKernelState(AppState& state) {
             case PCB::RUNNING: process->state = "运行"; break;
             case PCB::READY: process->state = "就绪"; break;
             case PCB::BLOCK:
-                process->state = entry.suspended ? "挂起" : "等待";
-                process->waitReason = entry.suspended ? "用户挂起" : pcb.IOtag ? "I/O" : "信号量";
+                process->state = "等待";
+                process->waitReason = pcb.IOtag ? "I/O" : "信号量";
                 break;
             case PCB::END: process->state = "结束"; break;
             default: process->state = "创建"; break;
@@ -231,6 +195,7 @@ void AdvanceTick(AppState& state) {
 }
 
 void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum) {
+    state.resources.reset();
     state.kernel = std::make_unique<KernelSession>();
     state.tick = 0;
     state.running = false;
@@ -341,7 +306,13 @@ ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std
         error = "程序文件不存在或类型错误";
         return nullptr;
     }
-    const int pid = state.kernel->Create(name, path, file->content, error);
+    std::string source;
+    const auto status = ReadFileContent(state, path, source);
+    if (status != FileSystem::Status::Ok) {
+        error = FileStatusText(status);
+        return nullptr;
+    }
+    const int pid = state.kernel->Create(name, path, source, error);
     if (!pid) return nullptr;
     SyncKernelState(state);
     state.processFilter.clear();
@@ -356,6 +327,7 @@ void RemoveProcess(AppState& state, int pid) {
     if (iterator == state.processes.end()) return;
     AppendLog(state, pid, iterator->state + " → END；进程已结束");
     const int position = static_cast<int>(std::distance(state.processes.begin(), iterator));
+    if (state.resources) state.resources->removeProcess(pid);
     state.kernel->Remove(pid);
     SyncKernelState(state);
     state.processes.erase(iterator);
@@ -476,107 +448,6 @@ const FileEntry* SelectedFile(const AppState& state) {
     const int index = state.selectedFile - 1;
     if (index >= static_cast<int>(iterator->second.size())) return nullptr;
     return &iterator->second[static_cast<std::size_t>(index)];
-}
-
-bool CreateFile(AppState& state, std::string_view directory, std::string name, bool directoryEntry,
-                std::string& error) {
-    if (name.empty()) {
-        error = "名称不能为空";
-        return false;
-    }
-    if (name.size() > 14) {
-        error = "名称最多 14 个字符";
-        return false;
-    }
-    if (name.find('/') != std::string::npos || name == "." || name == "..") {
-        error = "名称不能包含 / 或为 . / ..";
-        return false;
-    }
-    auto iterator = state.directories.find(std::string(directory));
-    if (iterator == state.directories.end()) {
-        error = "目录不存在";
-        return false;
-    }
-    for (const FileEntry& entry : iterator->second) {
-        if (entry.name == name) {
-            error = "同名项目已存在";
-            return false;
-        }
-    }
-
-    FileEntry entry;
-    if (directoryEntry) {
-        entry = MakeDirectoryEntry(name);
-    } else {
-        entry = MakeTextEntry(name, 0, "[" + std::to_string(state.diskUsedBlocks) + "]", "");
-        entry.diskBlocks = 1;
-    }
-    state.diskUsedBlocks += entry.diskBlocks;
-    iterator->second.push_back(entry);
-    if (directoryEntry) state.directories[JoinPath(directory, name)] = {};
-    state.selectedFile = static_cast<int>(iterator->second.size());
-    state.explorerNotice = (directoryEntry ? "已创建目录 " : "已创建文件 ") + name;
-    return true;
-}
-
-bool DeleteFile(AppState& state, std::string_view path, std::string& error) {
-    if (path.empty() || path == "/") {
-        error = "不能删除根目录";
-        return false;
-    }
-    FileEntry* entry = FindFile(state, path);
-    if (entry == nullptr) {
-        error = "项目不存在";
-        return false;
-    }
-    if (entry->directory) {
-        const std::string full = std::string(path);
-        const auto directory = state.directories.find(full);
-        if (directory != state.directories.end() && !directory->second.empty()) {
-            error = "目录非空，无法删除";
-            return false;
-        }
-    }
-
-    const std::string parent = ParentPath(path);
-    const std::string name = BaseName(path);
-    auto iterator = state.directories.find(parent);
-    if (iterator == state.directories.end()) {
-        error = "父目录不存在";
-        return false;
-    }
-    const int blocks = entry->diskBlocks;
-    const bool wasDirectory = entry->directory;
-    auto& entries = iterator->second;
-    entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                 [&name](const FileEntry& item) { return item.name == name; }),
-                  entries.end());
-    if (wasDirectory) state.directories.erase(std::string(path));
-    state.diskUsedBlocks = std::max(0, state.diskUsedBlocks - blocks);
-    state.explorerNotice = "已删除 " + name;
-    if (state.cwd == path || state.cwd.rfind(std::string(path) + "/", 0) == 0) {
-        SetCwd(state, "/");
-    }
-    state.selectedFile = std::clamp(state.selectedFile, 0, static_cast<int>(entries.size()));
-    return true;
-}
-
-void SaveFileContent(AppState& state, std::string_view path,
-                     const std::vector<std::string>& lines) {
-    FileEntry* entry = FindFile(state, path);
-    if (entry == nullptr || entry->directory) return;
-    std::string content;
-    for (std::size_t index = 0; index < lines.size(); ++index) {
-        if (index > 0) content += '\n';
-        content += lines[index];
-    }
-    const int blocks = std::max(1, (static_cast<int>(content.size()) + state.diskBlockSize - 1) /
-                                       state.diskBlockSize);
-    state.diskUsedBlocks = std::max(0, state.diskUsedBlocks + blocks - entry->diskBlocks);
-    entry->diskBlocks = blocks;
-    entry->blocks = "[" + std::to_string(state.diskUsedBlocks) + "]";
-    entry->size = static_cast<int>(content.size());
-    entry->content = std::move(content);
 }
 
 std::vector<std::pair<std::string, int>> FlattenDirectories(const AppState& state) {

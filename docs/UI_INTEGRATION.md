@@ -1,0 +1,58 @@
+# UI 与已有内核的接入核查
+
+依据根目录 AGENTS.md，界面仅调用已经实现的功能，不用展示状态替代内核结果。
+
+| UI 入口 | 实际实现 | 数据和行为 |
+| --- | --- | --- |
+| 自动运行、单步、`tick` | CPU、Core::RR、Dispatcher、Core::processBlocked | PC、CPU 时间、剩余指令、I/O、P/V、退出状态来自 PCB |
+| 创建、结束进程 | Core::createProcess、loadProgram、releaseProcessMemory | 创建失败显示原因；退出回收内存、IPC、资源记录 |
+| CPU 曲线、内存百分比 | PCB::CPUTime、Dram::memoryPartitions | 采样从实际 tick 开始，内存按实际分配单元计算 |
+| 文件浏览器、创建、删除、编辑、预览、运行 | FileSystem 的 list/stat/open/read/write/mkdir/rmdir/unlink | 目录快照仅供渲染，修改经内核执行后刷新；程序标签由已有指令解析器判定 |
+| 文件大小、权限、数据位置、磁盘容量 | FileSystem::Stat、freeBlocks、BLOCK_SIZE/BLOCK_COUNT | 删除写死的块号、128 B 块大小、24 块占用和示例日志；显示真实起始块/索引块 |
+| `fs` | 文件系统的分配方式、硬链接、权限与空闲块数接口 | 默认 PID 0；`fs access PID path r/w/rw` 使用真实 PCB 检查权限 |
+| 缩短保存、`fs truncate` | FileSystem::truncate(FCB*, int)、freeInodeBlocks | 可写 FCB 入口适配上游块回收实现；同 inode 的句柄偏移随清空重置 |
+| `thread start/add/list/yield/kill`、进程详情 | UserThreadScheduler | TCB、线程 PC/CPU 时间为真实值；线程进程参加现有进程调度；最后一个线程退出/撤销后回收内存 |
+| `ipc`、`pipe` | 当前 Core::ipc | 具名共享区、邮箱、管道与真实进程 PID 关联，进程退出清理引用 |
+| `resource` | ResourceManager | 有序申请、银行家算法、检测与恢复；恢复终止模块选定的受害 PID |
+| `mem` | 当前 Dram | 查看分区、读写真实进程私有内存 |
+| `memlab` | MemoryManager | 独立实例，支持首次/最佳适应、分页、分段、换入换出；不会伪装成主进程主存配置 |
+| `disk` | FileSystem::schedule | FCFS/SSTF/SCAN 的实际服务顺序和距离，不伪造文件 I/O 调度队列 |
+
+## 未实现或未贯通的部分
+
+- **缓存、定长记录读写和空闲区明细**：上游精简已移除相关接口，UI 不再展示这些能力；旧命令明确报错。`fs df` 仅展示总块数、已用块数、空闲块数和块大小。
+
+- **SJF、优先级调度**：内核无实现，设置窗口明确标注并拒绝应用。
+- **进程挂起/激活原语**：删除 UI 适配层自行维护的 suspended 状态；按钮灰显，点击或快捷键仅说明未实现。暂停整个模拟仍可使用。
+- **线程 I/O 和 P/V**：现有线程调度器不支持这些指令，创建时由原实现拒绝，不模拟线程阻塞。
+- **IPC/资源等待到 PCB 的联动**：模块返回 WouldBlock/Waiting，但指令集和调度等待队列尚无对应接入。终端如实显示结果，不把进程改成“等待”；用户可以重试。
+- **进程主存的分页/分段切换与换入换出调度**：当前 Dram 仍使用原来的首次适应分配。其他算法通过明确标注的独立 `memlab` 实例操作。
+- **子进程完整运行链**：Core::createChildProcess 目前只分配 PCB 并关联父子关系，未包含程序载入和就绪调度，UI 没有据此提供虚假的 fork 操作。
+- **持久化与用户登录**：FileSystem 是内存模拟磁盘，不保存到宿主磁盘，也没有用户登录系统。终端身份显示系统控制台，不再声称以 student 身份执行权限检查。
+
+## 运行示例
+
+先暂停自动运行，以免操作对象在输入命令时已经退出。以下命令可在新启动的界面终端逐行执行：
+
+```text
+fs df
+fs stat /examples/fcfs_cpu.txt
+thread start /examples/fcfs_cpu.txt
+thread add 5 /examples/fcfs_cpu.txt
+thread list 5
+tick 20
+inspect 5
+ipc send 1 2 42
+ipc recv 2
+mem partitions
+memlab init paged 16 4
+memlab alloc 1 6
+memlab write 1 5 99
+memlab read 1 5
+disk sstf 50 10 60 20
+```
+
+程序与线程 PID 由内核分配，以命令返回值为准。`help <主题>` 提供完整参数。
+
+验证覆盖 UI 点击与渲染、真实文件写入/缩短/磁盘满/权限/硬链接及已移除命令的报错、线程调度和退出回收、
+IPC/管道状态、资源等待/死锁恢复、独立内存实验及其与主存的隔离。
