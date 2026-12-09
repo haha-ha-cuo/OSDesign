@@ -76,11 +76,15 @@ Core::State Core::loadfile(Process* process, const std::string& filename) {
     if (!fileStream.is_open()) {
         return FAILURE;
     }
+    return loadProgram(process, fileStream);
+}
 
+Core::State Core::loadProgram(Process* process, std::istream& input) {
+    if (process == nullptr) return FAILURE;
     std::vector<Instruction> programs;
     std::string line;
     try {
-        while (std::getline(fileStream, line)) {
+        while (std::getline(input, line)) {
             if (line.find_first_not_of(" \t\r\n\v\f") == std::string::npos) {
                 continue;
             }
@@ -90,7 +94,7 @@ Core::State Core::loadfile(Process* process, const std::string& filename) {
         return FAILURE;
     }
 
-    if (!fileStream.eof() || fileStream.bad() || programs.empty()) {
+    if (!input.eof() || input.bad() || programs.empty()) {
         return FAILURE;
     }
 

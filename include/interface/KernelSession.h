@@ -1,0 +1,60 @@
+#ifndef OSDESIGN_INTERFACE_KERNELSESSION_H
+#define OSDESIGN_INTERFACE_KERNELSESSION_H
+
+#include "kernel/core/CPU.h"
+#include <array>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace interface {
+
+// 单线程 UI 的内核会话；PCB 引用有效至进程删除或会话销毁。
+class KernelSession {
+public:
+    struct Entry {
+        Process process;
+        std::string path;
+        bool suspended = false;
+    };
+    struct Event {
+        int tick;
+        int pid;
+        std::string message;
+    };
+    KernelSession();
+    KernelSession(const KernelSession&) = delete;
+    KernelSession& operator=(const KernelSession&) = delete;
+    int Create(const std::string& name, const std::string& path, const std::string& source,
+               std::string& error);
+    // 推进一个时钟 tick，返回实际消耗 CPU 的 PID，空闲返回 0。
+    int Step(bool roundRobin, int quantum);
+    bool Suspend(int pid);
+    bool Resume(int pid);
+    void Remove(int pid);
+    const std::map<int, Entry>& entries() const { return entries_; }
+    int tick() const { return tick_; }
+    int runningPid() const { return cpu_.pcb ? cpu_.pcb->pid : 0; }
+    int sliceUsed() const { return core_.sliceUsed; }
+    std::deque<int> readyPids() const;
+    int memoryUsed(int pid = 0) const;
+    int sharedValue(int index) const { return buffer_[index]; }
+    std::vector<Event> TakeEvents();
+
+private:
+    class Scope;
+    void Dispatch();
+    void Finish(PCB* pcb, bool error);
+    void Record(int pid, std::string message);
+    Core core_;
+    CPU cpu_;
+    std::map<int, Entry> entries_;
+    std::queue<Process> ready_;
+    std::queue<PCB*> blocked_;
+    std::array<int, Dram::sharedBufferSize> buffer_{};
+    int tick_ = 0;
+    std::vector<Event> events_;
+};
+
+} // namespace interface
+#endif

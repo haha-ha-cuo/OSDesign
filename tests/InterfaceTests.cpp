@@ -87,7 +87,7 @@ void TestMonitorClicks() {
     interface::AppComponent app;
     app.state().running = false;
     ClickLabel(app, "consumer");
-    Require(app.state().selectedPid == 102, "点击进程行未选择对应 PID");
+    Require(app.state().selectedPid == 2, "点击进程行未选择对应 PID");
     ClickLabel(app, " || ");
     Require(interface::SelectedProcess(app.state())->state == "挂起", "挂起按钮未生效");
     ClickLabel(app, " ▶ ");
@@ -106,26 +106,31 @@ void TestMonitorClicks() {
     ClickLabel(app, "名称");
     SendText(app, "mouse_process");
     ClickLabel(app, "[ 创建 ]");
-    Require(app.state().processes.size() == 6, "点击创建未添加进程");
+    Require(app.state().processes.size() == 5, "点击创建未添加进程");
     ClickLabel(app, " □ ");
     ClickLabel(app, "[ 取消 ]");
-    Require(app.state().processes.size() == 6, "取消结束进程仍执行了删除");
+    Require(app.state().processes.size() == 5, "取消结束进程仍执行了删除");
     ClickLabel(app, " □ ");
     ClickLabel(app, "[ 确认结束 ]");
-    Require(app.state().processes.size() == 5, "点击确认结束未删除进程");
+    Require(app.state().processes.size() == 4, "点击确认结束未删除进程");
     ClickLabel(app, "[PID ↑]");
-    Require(interface::VisibleProcesses(app.state()).front()->pid == 105, "PID 排序按钮无效");
+    Require(interface::VisibleProcesses(app.state()).front()->pid == 4, "PID 排序按钮无效");
     ClickLabel(app, "[/ 搜索名称或 PID]");
     SendText(app, "consumer");
     Require(interface::VisibleProcesses(app.state()).size() == 1, "点击搜索未接收输入");
     app.OnEvent(ftxui::Event::Escape);
     ClickLabel(app, "[调度]");
     ClickLabel(app, "SJF");
+    ClickLabel(app, "[ 应用并重置 ]");
+    Require(!app.state().dialog.error.empty() &&
+                app.state().policy == interface::SchedulePolicy::Rr,
+            "未实现的策略不应显示应用成功");
+    ClickLabel(app, "FCFS");
     ClickLabel(app, "[ + ]");
     Require(app.state().draftQuantum == 6, "时间片增加按钮无效");
     ClickLabel(app, "[ − ]");
     ClickLabel(app, "[ 应用并重置 ]");
-    Require(app.state().policy == interface::SchedulePolicy::Sjf && app.state().tick == 0,
+    Require(app.state().policy == interface::SchedulePolicy::Fcfs && app.state().tick == 0,
             "点击应用未重置调度实验");
     ClickLabel(app, "consumer");
     ClickLabel(app, "consumer");
@@ -189,6 +194,10 @@ void TestExplorerClicks() {
 
 void TestSummaryLayout() {
     interface::AppComponent app;
+    app.state().cpuBusyWindow.assign(60, true);
+    for (int i = 0; i < 14; ++i)
+        app.state().cpuBusyWindow[i] = false;
+    app.state().memoryUsedUnits = 10;
     app.state().running = false;
     for (int width : {120, 150, 180}) {
         const auto screen = RenderScreen(app.OnRender(), width);
@@ -262,13 +271,156 @@ void TestTabClicks() {
             "标签点击穿透对话框并丢失输入");
 }
 
-void TestCpuHistory() {
+interface::AppState MakeRrState(int quantum) {
     interface::AppState state;
-    interface::ProcessInfo process;
-    process.state = "运行";
-    state.processes.push_back(process);
-    for (int tick = 0; tick < 4; ++tick)
+    state.running = false;
+    state.timeQuantum = quantum;
+    interface::FileEntry file;
+    file.name = "fcfs_cpu.txt";
+    file.kind = "程序";
+    file.content = "COMPUTE 1000\nEXIT 0";
+    state.directories["/examples"].push_back(file);
+    for (int pid = 1; pid <= 3; ++pid) {
+        std::string error;
+        Require(interface::AddProcess(state, "rr_" + std::to_string(pid), "/examples/fcfs_cpu.txt",
+                                      error) != nullptr,
+                error);
+    }
+    state.selectedPid = 1;
+    return state;
+}
+
+void TestUiRoundRobin() {
+    for (int quantum : {1, 2, 5, 20}) {
+        auto state = MakeRrState(quantum);
+        state.processSortDescending = true;
+        state.processFilter = "rr_3";
+        for (int tick = 0; tick < quantum * 6; ++tick) {
+            const int pid = (tick / quantum) % 3 + 1;
+            const int previousCpu = interface::FindProcess(state, pid)->cpuTime;
+            interface::AdvanceTick(state);
+            const auto* executed = interface::FindProcess(state, pid);
+            Require(executed->cpuTime == previousCpu + 1 && executed->cpuWindow.back(),
+                    "RR 没有按时间片和就绪队列轮转，或受表格排序/筛选影响");
+            const bool expired = (tick + 1) % quantum == 0;
+            const int nextPid = expired ? pid % 3 + 1 : pid;
+            Require(interface::FindProcess(state, nextPid)->state == "运行" &&
+                        state.kernel->runningPid() == nextPid &&
+                        state.kernel->sliceUsed() == (tick + 1) % quantum,
+                    "时间片结束时 UI 未切换进程，或下一轮未重置时间片");
+            int running = 0;
+            int busy = 0;
+            for (const auto& process : state.processes) {
+                running += process.state == "运行";
+                busy += process.cpuWindow.back();
+            }
+            Require(running == 1 && busy == 1 && state.cpuBusyWindow.back() &&
+                        state.kernel->readyPids().size() == 2,
+                    "RR 切换导致空闲 tick、重复运行或重复入队");
+        }
+        Require(std::abs(interface::CpuPercent(state) - 100.0) < 0.001,
+                "连续就绪的 RR 进程仍出现虚假的 CPU 空闲");
+    }
+
+    interface::AppComponent app(MakeRrState(2));
+    app.OnEvent(ftxui::Event::Character('.'));
+    ftxui::animation::Params paused(ftxui::animation::Duration(1.0F));
+    app.OnAnimation(paused);
+    Require(app.state().tick == 1 && app.state().kernel->sliceUsed() == 1,
+            "暂停消耗或重置了当前进程的时间片");
+    app.OnEvent(ftxui::Event::Character('.'));
+    Require(app.state().kernel->readyPids() == std::deque<int>({3, 1}) &&
+                interface::FindProcess(app.state(), 2)->cpuTime == 0,
+            "UI 单步未将到期进程入队尾，或把上一 tick 计给了新进程");
+    const auto screen = RenderScreen(app.OnRender());
+    const auto [x, y] = FindLabel(screen, "rr_2");
+    std::string row;
+    for (int column = x; column < screen.dimx(); ++column)
+        row += screen.CellAt(column, y).character;
+    RequireContains(row, "运行", "RR 切换后的进程表");
+    bool preemptionLogged = false;
+    for (const auto& log : app.state().logs)
+        preemptionLogged |=
+            log.tick == 2 && log.process == "rr_1" && log.message.find("抢占") != std::string::npos;
+    Require(preemptionLogged, "UI 日志未在时间片边界记录抢占");
+    app.state().running = true;
+    ftxui::animation::Params advance(ftxui::animation::Duration(0.21F));
+    app.OnAnimation(advance);
+    Require(app.state().tick == 4 && app.state().kernel->runningPid() == 3,
+            "自动运行没有使用同一 RR 调度逻辑");
+    app.OnEvent(AltDigit('3'));
+    SendText(app, "tick 2");
+    app.OnEvent(ftxui::Event::Return);
+    Require(app.state().tick == 6 && app.state().kernel->runningPid() == 1,
+            "终端 tick 没有使用同一 RR 调度逻辑");
+
+    auto solo = MakeRrState(2);
+    interface::RemoveProcess(solo, 2);
+    interface::RemoveProcess(solo, 3);
+    for (int tick = 0; tick < 7; ++tick)
+        interface::AdvanceTick(solo);
+    Require(solo.processes.front().cpuTime == 7 && solo.processes.front().state == "运行" &&
+                solo.kernel->readyPids().empty() && solo.kernel->sliceUsed() == 1,
+            "仅一个进程时换片导致空转或重复入队");
+    solo.kernel->Suspend(1);
+    interface::SyncKernelState(solo);
+    interface::AdvanceTick(solo);
+    Require(!solo.cpuBusyWindow.back() && solo.kernel->sliceUsed() == 0,
+            "无可运行进程时没有正确进入空闲");
+
+    auto fcfs = MakeRrState(1);
+    fcfs.policy = interface::SchedulePolicy::Fcfs;
+    for (int tick = 0; tick < 10; ++tick)
+        interface::AdvanceTick(fcfs);
+    Require(fcfs.processes.front().cpuTime == 10 && fcfs.kernel->runningPid() == 1,
+            "非 RR 策略被错误地按时间片抢占");
+}
+
+void TestUiReadyQueueChanges() {
+    auto state = MakeRrState(2);
+    interface::ActivityMonitorView monitor;
+    interface::AdvanceTick(state);
+    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    monitor.OnEvent(state, ftxui::Event::Character('w'));
+    Require(state.kernel->readyPids() == std::deque<int>({2, 3, 1}) &&
+                state.kernel->sliceUsed() == 0,
+            "挂起后唤醒未加入队尾，或保留了旧时间片");
+    interface::AdvanceTick(state);
+    Require(state.kernel->runningPid() == 2 && state.kernel->sliceUsed() == 1,
+            "唤醒进程插队或下一个进程继承了旧时间片");
+    interface::RemoveProcess(state, 2);
+    interface::RemoveProcess(state, 1);
+    Require(state.kernel->readyPids() == std::deque<int>({3}) && state.kernel->sliceUsed() == 0,
+            "结束进程未清理就绪队列或当前时间片");
+    interface::AdvanceTick(state);
+    std::string error;
+    const int added = interface::AddProcess(state, "new_rr", "/examples/fcfs_cpu.txt", error)->pid;
+    interface::AdvanceTick(state);
+    Require(state.kernel->runningPid() == added &&
+                interface::FindProcess(state, 3)->state == "就绪",
+            "新建进程没有参与下一轮调度");
+    interface::AdvanceTick(state);
+    state = interface::MakeDemoState();
+    interface::AdvanceTick(state);
+    interface::ResetProcessSimulation(state, interface::SchedulePolicy::Rr, 3);
+    Require(state.kernel->sliceUsed() == 0 &&
+                state.kernel->readyPids() == std::deque<int>({1, 2, 3, 4}),
+            "重置实验后仍残留旧就绪队列或时间片");
+    for (int tick = 0; tick < 3; ++tick)
         interface::AdvanceTick(state);
+    Require(state.kernel->runningPid() == 2 && interface::FindProcess(state, 1)->cpuTime == 3,
+            "默认程序未按真实 RR 时间片轮转");
+}
+
+void TestCpuHistory() {
+    auto state = MakeRrState(5);
+    interface::RemoveProcess(state, 2);
+    interface::RemoveProcess(state, 3);
+    for (int tick = 0; tick < 3; ++tick)
+        interface::AdvanceTick(state);
+    state.kernel->Suspend(1);
+    interface::SyncKernelState(state);
+    interface::AdvanceTick(state);
     Require(state.cpuUsageHistory == std::deque<double>({100.0, 100.0, 100.0, 75.0}),
             "CPU 历史没有记录每个 tick 结束时的窗口占用率");
     for (int tick = 4; tick < interface::kCpuWindow; ++tick)
@@ -282,17 +434,19 @@ void TestCpuHistory() {
     Require(std::abs(state.cpuUsageHistory.back() - interface::CpuPercent(state)) < 0.001,
             "CPU 折线末端与占用率摘要不一致");
 
-    interface::AppComponent app(state);
+    const int previousTick = state.tick;
+    interface::AppComponent app(std::move(state));
     app.state().running = false;
     const auto before = app.state().cpuUsageHistory;
     const auto beforeRender = RenderElement(app.OnRender());
     ftxui::animation::Params params(ftxui::animation::Duration(1.0F));
     app.OnAnimation(params);
-    Require(app.state().cpuUsageHistory == before && app.state().tick == state.tick &&
+    Require(app.state().cpuUsageHistory == before && app.state().tick == previousTick &&
                 RenderElement(app.OnRender()) == beforeRender,
             "暂停时 CPU 历史或图表发生变化");
     app.OnEvent(ftxui::Event::Character('.'));
-    Require(app.state().tick == state.tick + 1 && app.state().cpuUsageHistory.front() == before[1],
+    Require(app.state().tick == previousTick + 1 &&
+                app.state().cpuUsageHistory.front() == before[1],
             "单步没有同步推进 CPU 历史");
 }
 
@@ -409,24 +563,24 @@ int main() {
         TestMonitorClicks();
         TestExplorerClicks();
         TestSummaryLayout();
+        TestUiRoundRobin();
+        TestUiReadyQueueChanges();
         TestCpuHistory();
         TestCpuChart();
         interface::AppState state = interface::MakeDemoState();
-        Require(state.processes.size() == 5, "默认进程数量错误");
-        Require(state.selectedPid == 101, "默认选中进程错误");
+        Require(state.processes.size() == 4, "默认进程数量错误");
+        Require(state.selectedPid == 1, "默认选中进程错误");
         Require(state.cwd == "/examples", "默认目录错误");
         Require(state.selectedFile == 2, "默认选中文件错误");
-        Require(std::abs(interface::CpuPercent(state) - 76.67) < 0.2, "CPU 采样窗口占用率错误");
-        Require(std::abs(interface::MemoryPercent(state) - 62.5) < 0.01, "内存占用率错误");
-        Require(state.cpuBusyWindow.size() == interface::kCpuWindow, "CPU 窗口长度错误");
-        Require(state.cpuUsageHistory.size() == interface::kCpuWindow &&
-                    state.cpuUsageHistory.back() == interface::CpuPercent(state),
-                "演示数据的 CPU 历史与摘要不一致");
+        Require(interface::CpuPercent(state) == 0, "CPU 采样窗口占用率错误");
+        Require(interface::MemoryPercent(state) == 25, "内存占用率错误");
+        Require(state.cpuBusyWindow.empty(), "启动前不应有伪造的 CPU 采样");
+        Require(state.cpuUsageHistory.empty(), "演示数据的 CPU 历史与摘要不一致");
 
         interface::ActivityMonitorView monitor;
         const auto monitorText = RenderElement(monitor.Render(state));
-        for (const std::string label : {"CPU", "内存", "进程", "▀▀█ █▀▀", "█▀▀ ▀▀█", "producer",
-                                        "consumer", "信号量 empty", "log", "程序路径"}) {
+        for (const std::string label :
+             {"CPU", "内存", "进程", "producer", "consumer", "log", "程序路径"}) {
             RequireContains(monitorText, label, "活动监视器");
         }
 
@@ -461,7 +615,7 @@ int main() {
 
         interface::AppComponent terminalApp;
         Require(terminalApp.OnEvent(AltDigit('3')), "Alt+3 未处理");
-        SendText(terminalApp, "inspect 102");
+        SendText(terminalApp, "inspect 2");
         terminalApp.OnEvent(ftxui::Event::Return);
         bool inspectFound = false;
         for (const auto& line : terminalApp.state().terminalLines) {
@@ -475,15 +629,15 @@ int main() {
                 "n 未打开新建进程对话框");
         SendText(createApp, "tester");
         Require(createApp.OnEvent(ftxui::Event::Return), "新建进程回车未处理");
-        Require(createApp.state().processes.size() == 6, "新建进程失败");
-        Require(createApp.state().selectedPid == 106, "新建进程未选中");
+        Require(createApp.state().processes.size() == 5, "新建进程失败");
+        Require(createApp.state().selectedPid == 5, "新建进程未选中");
 
         interface::AppComponent killApp;
         killApp.OnEvent(ftxui::Event::Delete);
         Require(killApp.state().dialog.kind == interface::DialogKind::KillProcess,
                 "Delete 未打开结束确认");
         killApp.OnEvent(ftxui::Event::Return);
-        Require(killApp.state().processes.size() == 4, "结束进程失败");
+        Require(killApp.state().processes.size() == 3, "结束进程失败");
 
         killApp.state().running = false;
         const int beforeStep = killApp.state().tick;
@@ -507,9 +661,11 @@ int main() {
                 "F2 未打开调度设置");
         scheduleApp.OnEvent(ftxui::Event::ArrowDown);
         scheduleApp.OnEvent(ftxui::Event::Return);
-        Require(scheduleApp.state().policy == interface::SchedulePolicy::Priority,
-                "调度策略未应用");
-        Require(scheduleApp.state().processes.size() == 5, "调度设置未重置实验");
+        Require(!scheduleApp.state().dialog.error.empty(), "未实现策略应显示错误");
+        scheduleApp.OnEvent(ftxui::Event::ArrowUp);
+        scheduleApp.OnEvent(ftxui::Event::Return);
+        Require(scheduleApp.state().policy == interface::SchedulePolicy::Rr, "RR 策略未应用");
+        Require(scheduleApp.state().processes.size() == 4, "调度设置未重置实验");
         Require(scheduleApp.state().cpuBusyWindow.empty(), "重置实验后 CPU 采样窗口未清空");
         Require(scheduleApp.state().cpuUsageHistory.empty(), "重置实验后 CPU 折线历史未清空");
 

@@ -74,7 +74,7 @@ std::string ProcessLine(const ProcessInfo& process) {
            theme::FitText(process.state, 8) +
            theme::FitText(PercentText(ProcessCpuPercent(process), 1), 8) +
            theme::FitText(std::to_string(process.cpuTime), 8) +
-           theme::FitText(std::to_string(process.memoryKiB), 7) +
+           theme::FitText(std::to_string(process.memoryUnits), 7) +
            theme::FitText(PadNumber(process.pc, 2), 5) + process.path;
 }
 
@@ -84,8 +84,11 @@ void PrintProcessDetails(AppState& state, const ProcessInfo& process) {
                               "  优先级=" + std::to_string(process.priority));
     AppendTerminal(state, "CPU 累计=" + std::to_string(process.cpuTime) +
                               " tick  窗口占用=" + PercentText(ProcessCpuPercent(process), 1));
-    AppendTerminal(state, "内存=" + std::to_string(process.memoryKiB) +
-                              " KiB  PC=" + PadNumber(process.pc, 2));
+    AppendTerminal(state, "内存=" + std::to_string(process.memoryUnits) +
+                              " 单元  PC=" + PadNumber(process.pc, 2));
+    AppendTerminal(state, "指令剩余=" + std::to_string(process.instructionRemainingTicks) +
+                              " tick  I/O 剩余=" + std::to_string(process.ioRemainingTicks) +
+                              " tick  退出码=" + std::to_string(process.exitCode));
     AppendTerminal(state, "程序=" + process.path);
     AppendTerminal(state, "等待原因=" + process.waitReason);
     AppendTerminal(state, "线程=" + std::to_string(process.threads.size()));
@@ -151,10 +154,12 @@ void RunProgram(AppState& state, std::string_view argument) {
         AppendTerminal(state, "run: 仅程序文件可运行", true);
         return;
     }
-    const int pid = static_cast<int>(state.processes.size()) + 1;
-    AddProcess(state, ProgramName(entry->name), path);
-    const ProcessInfo* process = SelectedProcess(state);
-    (void)pid;
+    std::string error;
+    const ProcessInfo* process = AddProcess(state, ProgramName(entry->name), path, error);
+    if (!process) {
+        AppendTerminal(state, "run: " + error, true);
+        return;
+    }
     AppendTerminal(state, "[t=" + std::to_string(state.tick) +
                               " PID=" + std::to_string(process == nullptr ? 0 : process->pid) +
                               "] 已创建进程 " + (process == nullptr ? "" : process->name));

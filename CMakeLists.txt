@@ -34,19 +34,26 @@ add_library(osdesign_modules STATIC
 )
 target_include_directories(osdesign_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
+add_library(osdesign_kernel STATIC ${OSDESIGN_SOURCES})
+target_include_directories(osdesign_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(osdesign_kernel PUBLIC osdesign_modules)
+
 add_library(osdesign_interface STATIC
         src/interface/ActivityMonitorView.cpp
         src/interface/App.cpp
         src/interface/FileExplorerView.cpp
         src/interface/Model.cpp
+        src/interface/KernelSession.cpp
         src/interface/TerminalView.cpp
         src/interface/Theme.cpp
 )
 target_include_directories(osdesign_interface PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(osdesign_interface PUBLIC ftxui::ftxui)
+target_link_libraries(osdesign_interface PUBLIC osdesign_kernel ftxui::ftxui)
+target_compile_definitions(osdesign_interface PRIVATE
+        OSDESIGN_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 
-add_executable(OSDesign main.cpp src/scenarios/Demo.cpp ${OSDESIGN_SOURCES})
-target_link_libraries(OSDesign PRIVATE osdesign_modules osdesign_interface ftxui::ftxui)
+add_executable(OSDesign main.cpp src/scenarios/Demo.cpp)
+target_link_libraries(OSDesign PRIVATE osdesign_interface)
 
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -58,9 +65,9 @@ target_compile_definitions(OSDesign PRIVATE
 include(CTest)
 if(BUILD_TESTING)
     foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests UserThreadTests)
-        add_executable(${test_name} tests/${test_name}.cpp ${OSDESIGN_SOURCES})
+        add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-        target_link_libraries(${test_name} PRIVATE osdesign_modules)
+        target_link_libraries(${test_name} PRIVATE osdesign_kernel)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
     add_executable(ModuleTests tests/ModuleTests.cpp)
@@ -74,6 +81,10 @@ if(BUILD_TESTING)
     add_executable(InterfaceTests tests/InterfaceTests.cpp)
     target_link_libraries(InterfaceTests PRIVATE osdesign_interface)
     add_test(NAME InterfaceTests COMMAND InterfaceTests)
+
+    add_executable(KernelSessionTests tests/KernelSessionTests.cpp)
+    target_link_libraries(KernelSessionTests PRIVATE osdesign_interface)
+    add_test(NAME KernelSessionTests COMMAND KernelSessionTests)
 
     add_test(NAME RRIntegration
             COMMAND ${CMAKE_COMMAND}

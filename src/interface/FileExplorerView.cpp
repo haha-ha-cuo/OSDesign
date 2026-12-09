@@ -533,7 +533,7 @@ void FileExplorerView::RunSelectedProgram(AppState& state) {
         return;
     }
     const std::string path = FullPath(state, *entry);
-    AddProcess(state, ProgramName(entry->name), path);
+    if (!AddProcess(state, ProgramName(entry->name), path, state.explorerNotice)) return;
     state.activeTab = 0;
     state.monitorFocus = 0;
 }

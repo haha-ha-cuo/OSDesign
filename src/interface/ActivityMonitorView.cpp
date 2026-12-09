@@ -205,7 +205,7 @@ Element ProcessRow(const ProcessInfo& process, bool selected, bool striped) {
     cells.push_back(theme::Cell(process.state, kStateWidth));
     cells.push_back(theme::Cell(PercentText(ProcessCpuPercent(process), 1), kCpuWidth));
     cells.push_back(theme::Cell(std::to_string(process.cpuTime), kCpuTimeWidth));
-    cells.push_back(theme::Cell(std::to_string(process.memoryKiB), kMemoryWidth));
+    cells.push_back(theme::Cell(std::to_string(process.memoryUnits), kMemoryWidth));
     cells.push_back(theme::Cell(PadNumber(process.pc, 2), kPcWidth));
     cells.push_back(theme::Cell(ShortenText(process.path, kPathWidth - 1), kPathWidth));
     cells.push_back(theme::Cell(ShortenText(process.waitReason, kWaitWidth - 1), kWaitWidth));
@@ -552,9 +552,8 @@ void ActivityMonitorView::SuspendSelected(AppState& state) {
                   "处于" + process->state + "状态，无法挂起；请先唤醒或等待调度");
         return;
     }
-    process->state = "挂起";
-    process->waitReason = "用户挂起";
-    AppendLog(state, process->pid, "RUNNING → SUSPENDED；用户挂起");
+    state.kernel->Suspend(process->pid);
+    SyncKernelState(state);
 }
 
 void ActivityMonitorView::WakeSelected(AppState& state) {
@@ -568,9 +567,8 @@ void ActivityMonitorView::WakeSelected(AppState& state) {
                   "处于" + process->state + "状态，无需唤醒；只有挂起进程可唤醒");
         return;
     }
-    process->state = "就绪";
-    process->waitReason = "—";
-    AppendLog(state, process->pid, "SUSPENDED → READY；用户唤醒");
+    state.kernel->Resume(process->pid);
+    SyncKernelState(state);
 }
 
 void ActivityMonitorView::ToggleRunning(AppState& state) {

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -79,27 +80,6 @@ FileEntry MakeTextEntry(std::string name, int size, std::string blocks, std::str
     return entry;
 }
 
-std::vector<bool> MakeBusyPattern() {
-    std::vector<bool> busy(kCpuWindow, false);
-    for (int index = 0; index < kCpuWindow; ++index) {
-        busy[static_cast<std::size_t>(index)] = ((index * 37 + 11) % 100) < 77;
-    }
-    int count = static_cast<int>(std::count(busy.begin(), busy.end(), true));
-    for (int index = kCpuWindow - 1; count > 46 && index >= 0; --index) {
-        if (busy[static_cast<std::size_t>(index)]) {
-            busy[static_cast<std::size_t>(index)] = false;
-            --count;
-        }
-    }
-    for (int index = 0; count < 46 && index < kCpuWindow; ++index) {
-        if (!busy[static_cast<std::size_t>(index)]) {
-            busy[static_cast<std::size_t>(index)] = true;
-            ++count;
-        }
-    }
-    return busy;
-}
-
 void AppendCpuSample(AppState& state, bool busy) {
     state.cpuBusyWindow.push_back(busy);
     if (state.cpuBusyWindow.size() > kCpuWindow) state.cpuBusyWindow.pop_front();
@@ -141,117 +121,15 @@ const char* SchedulePolicyName(SchedulePolicy policy) {
 const char* SchedulePolicyDetail(SchedulePolicy policy) {
     switch (policy) {
         case SchedulePolicy::Fcfs: return "先来先服务";
-        case SchedulePolicy::Sjf: return "最短作业优先";
+        case SchedulePolicy::Sjf: return "最短作业优先（内核未实现）";
         case SchedulePolicy::Rr: return "时间片轮转";
-        case SchedulePolicy::Priority: return "优先级调度";
+        case SchedulePolicy::Priority: return "优先级调度（内核未实现）";
     }
     return "时间片轮转";
 }
 
 AppState MakeDemoState() {
     AppState state;
-    state.tick = 84;
-    state.running = true;
-    state.policy = SchedulePolicy::Rr;
-    state.timeQuantum = 5;
-    state.memoryUsedUnits = 10;
-    state.memoryTotalUnits = 16;
-    state.diskUsedBlocks = 24;
-
-    const std::vector<bool> busy = MakeBusyPattern();
-    for (bool sample : busy)
-        AppendCpuSample(state, sample);
-    std::vector<int> busyPositions;
-    for (int index = 0; index < kCpuWindow; ++index) {
-        if (busy[static_cast<std::size_t>(index)]) busyPositions.push_back(index);
-    }
-
-    ProcessInfo producer;
-    producer.pid = 101;
-    producer.ppid = 100;
-    producer.name = "producer";
-    producer.state = "等待";
-    producer.cpuTime = 18;
-    producer.memoryKiB = 128;
-    producer.pc = 0;
-    producer.path = "/examples/producer.txt";
-    producer.waitReason = "信号量 empty";
-    producer.priority = 2;
-    producer.threads = {{1, "等待", 0, 4}};
-
-    ProcessInfo consumer;
-    consumer.pid = 102;
-    consumer.ppid = 100;
-    consumer.name = "consumer";
-    consumer.state = "运行";
-    consumer.cpuTime = 22;
-    consumer.memoryKiB = 192;
-    consumer.pc = 2;
-    consumer.path = "/examples/consumer.txt";
-    consumer.waitReason = "—";
-    consumer.priority = 1;
-    consumer.threads = {{1, "运行", 2, 8}, {2, "就绪", 0, 5}, {3, "就绪", 1, 3}};
-
-    ProcessInfo workerA;
-    workerA.pid = 103;
-    workerA.ppid = 100;
-    workerA.name = "worker_a";
-    workerA.state = "就绪";
-    workerA.cpuTime = 6;
-    workerA.memoryKiB = 128;
-    workerA.pc = 4;
-    workerA.path = "/examples/fcfs_cpu.txt";
-    workerA.waitReason = "—";
-    workerA.priority = 3;
-    workerA.threads = {{1, "就绪", 4, 6}, {2, "就绪", 0, 0}};
-
-    ProcessInfo workerB;
-    workerB.pid = 104;
-    workerB.ppid = 100;
-    workerB.name = "worker_b";
-    workerB.state = "就绪";
-    workerB.cpuTime = 4;
-    workerB.memoryKiB = 128;
-    workerB.pc = 3;
-    workerB.path = "/examples/fcfs_io.txt";
-    workerB.waitReason = "—";
-    workerB.priority = 4;
-    workerB.threads = {{1, "就绪", 3, 4}, {2, "就绪", 0, 0}};
-
-    ProcessInfo logger;
-    logger.pid = 105;
-    logger.ppid = 100;
-    logger.name = "logger";
-    logger.state = "挂起";
-    logger.cpuTime = 0;
-    logger.memoryKiB = 64;
-    logger.pc = 0;
-    logger.path = "/logs/system.log";
-    logger.waitReason = "用户挂起";
-    logger.priority = 5;
-    logger.threads = {{1, "挂起", 0, 0}};
-
-    state.processes = {producer, consumer, workerA, workerB, logger};
-    for (ProcessInfo& process : state.processes)
-        process.cpuWindow.assign(kCpuWindow, false);
-
-    int cursor = 0;
-    auto fillWindow = [&](ProcessInfo& process, int busyTicks) {
-        for (int count = 0; count < busyTicks && cursor < static_cast<int>(busyPositions.size());
-             ++count, ++cursor) {
-            process.cpuWindow[static_cast<std::size_t>(busyPositions[cursor])] = true;
-        }
-    };
-    fillWindow(state.processes[1], 31); // consumer
-    fillWindow(state.processes[2], 9); // worker_a
-    fillWindow(state.processes[3], 6); // worker_b
-    state.selectedPid = 101;
-
-    state.logs = {
-        {83, "producer", "P(empty) → 等待；缓冲区已满"},
-        {84, "consumer", "READY → RUNNING；准备读取 buffer_0"},
-    };
-
     state.directories["/"] = {MakeDirectoryEntry("examples"), MakeDirectoryEntry("home"),
                               MakeDirectoryEntry("logs")};
     state.directories["/examples"] = {
@@ -269,6 +147,15 @@ AppState MakeDemoState() {
     state.directories["/logs"] = {MakeTextEntry("system.log", 160, "[21, 22]",
                                                 "084 consumer READY → RUNNING\n085 producer "
                                                 "P(empty) → 等待")};
+
+    for (auto& file : state.directories["/examples"]) {
+        if (file.kind != "程序") continue;
+        std::ifstream input(std::string(OSDESIGN_EXAMPLES_DIR) + "/" + file.name);
+        file.content.assign(std::istreambuf_iterator<char>(input), {});
+        file.size = static_cast<int>(file.content.size());
+    }
+    ResetProcessSimulation(state, SchedulePolicy::Rr, 5);
+    state.running = true;
 
     state.cwd = "/examples";
     state.selectedFile = 2; // ../、consumer.txt、producer.txt，对应设计稿的默认选中项
@@ -292,65 +179,81 @@ void AppendLog(AppState& state, int pid, std::string message) {
     }
 }
 
+void SyncKernelState(AppState& state) {
+    state.tick = state.kernel->tick();
+    state.memoryUsedUnits = state.kernel->memoryUsed();
+    for (const auto& [pid, entry] : state.kernel->entries()) {
+        auto* process = FindProcess(state, pid);
+        if (!process) {
+            state.processes.emplace_back();
+            process = &state.processes.back();
+            process->pid = pid;
+            process->cpuWindow.assign(state.cpuBusyWindow.size(), false);
+        }
+        const auto& pcb = *entry.process.pcb;
+        process->name = pcb.name;
+        process->ppid = pcb.ppid;
+        process->priority = pcb.priority;
+        process->path = entry.path;
+        process->cpuTime = pcb.CPUTime;
+        process->pc = static_cast<int>(pcb.programCounter);
+        process->instructionRemainingTicks = pcb.instructionRemainingTicks;
+        process->ioRemainingTicks = pcb.ioRemainingTicks;
+        process->exitCode = pcb.exitCode;
+        process->lastReadValue = pcb.lastReadValue;
+        process->memoryUnits = state.kernel->memoryUsed(pid);
+        process->waitReason = "—";
+        switch (pcb.state) {
+            case PCB::RUNNING: process->state = "运行"; break;
+            case PCB::READY: process->state = "就绪"; break;
+            case PCB::BLOCK:
+                process->state = entry.suspended ? "挂起" : "等待";
+                process->waitReason = entry.suspended ? "用户挂起" : pcb.IOtag ? "I/O" : "信号量";
+                break;
+            case PCB::END: process->state = "结束"; break;
+            default: process->state = "创建"; break;
+        }
+    }
+    for (auto& event : state.kernel->TakeEvents()) {
+        AppendLog(state, event.pid, std::move(event.message));
+        state.logs.back().tick = event.tick;
+    }
+}
+
 void AdvanceTick(AppState& state) {
-    ++state.tick;
-    // 用确定性的忙闲序列模拟单核 tick，保证暂停后继续运行仍可复现。
-    const bool scheduled = (state.tick % 11 != 4) && (state.tick % 17 != 9);
-
-    ProcessInfo* runner = nullptr;
-    for (ProcessInfo& process : state.processes) {
-        if (process.state == "运行") {
-            runner = &process;
-            break;
-        }
+    const int busyPid = state.kernel->Step(state.policy == SchedulePolicy::Rr, state.timeQuantum);
+    SyncKernelState(state);
+    for (auto& process : state.processes) {
+        process.cpuWindow.push_back(process.pid == busyPid);
+        if (process.cpuWindow.size() > kCpuWindow) process.cpuWindow.pop_front();
     }
-    if (scheduled) {
-        if (runner == nullptr) {
-            for (ProcessInfo& process : state.processes) {
-                if (process.state == "就绪") {
-                    process.state = "运行";
-                    runner = &process;
-                    AppendLog(state, process.pid, "READY → RUNNING；已调度");
-                    break;
-                }
-            }
-        }
-        if (runner != nullptr) {
-            ++runner->cpuTime;
-            runner->pc = (runner->pc + 1) % 16;
-        }
-    } else if (runner != nullptr) {
-        runner->state = "就绪";
-        AppendLog(state, runner->pid, "RUNNING → READY；时间片用完");
-        runner = nullptr;
-    }
-
-    const bool busy = scheduled && runner != nullptr;
-    for (ProcessInfo& process : state.processes) {
-        process.cpuWindow.push_back(&process == runner && busy);
-        while (static_cast<int>(process.cpuWindow.size()) > kCpuWindow) {
-            process.cpuWindow.pop_front();
-        }
-    }
-    AppendCpuSample(state, busy);
+    AppendCpuSample(state, busyPid != 0);
 }
 
 void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum) {
-    const AppState demo = MakeDemoState();
+    state.kernel = std::make_unique<KernelSession>();
     state.tick = 0;
     state.running = false;
     state.policy = policy;
     state.timeQuantum = std::clamp(quantum, 1, 20);
     state.cpuBusyWindow.clear();
     state.cpuUsageHistory.clear();
-    state.processes = demo.processes;
-    for (ProcessInfo& process : state.processes)
-        process.cpuWindow.clear();
-    state.selectedPid = demo.selectedPid;
+    state.processes.clear();
+    state.memoryUsedUnits = 0;
+    state.selectedPid = 0;
     state.processScroll = 0;
     state.processFilter.clear();
     state.processSearch = false;
     state.logs.clear();
+    for (const auto& [name, file] :
+         std::vector<std::pair<std::string, std::string>>{{"producer", "producer.txt"},
+                                                          {"consumer", "consumer.txt"},
+                                                          {"worker_a", "fcfs_cpu.txt"},
+                                                          {"worker_b", "fcfs_io.txt"}}) {
+        std::string error;
+        if (!AddProcess(state, name, "/examples/" + file, error)) AppendLog(state, 0, error);
+    }
+    if (!state.processes.empty()) state.selectedPid = state.processes.front().pid;
     AppendLog(state, 0,
               std::string("调度策略：") + SchedulePolicyName(policy) +
                   "，时间片=" + std::to_string(state.timeQuantum) + "；实验已重置");
@@ -432,31 +335,19 @@ int VisibleProcessPosition(const AppState& state) {
     return -1;
 }
 
-ProcessInfo& AddProcess(AppState& state, std::string name, std::string path) {
-    int nextPid = 1;
-    for (const ProcessInfo& process : state.processes)
-        nextPid = std::max(nextPid, process.pid + 1);
-
-    ProcessInfo process;
-    process.pid = nextPid;
-    process.ppid = 100;
-    process.name = name.empty() ? "process_" + std::to_string(nextPid) : std::move(name);
-    process.state = "就绪";
-    process.cpuTime = 0;
-    process.memoryKiB = 64;
-    process.pc = 0;
-    process.path = std::move(path);
-    process.waitReason = "—";
-    process.priority = 3;
-    process.cpuWindow.assign(kCpuWindow, false);
-    process.threads = {{1, "就绪", 0, 0}};
-
-    state.processes.push_back(process);
+ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error) {
+    const auto* file = FindFile(state, path);
+    if (!file || file->directory || file->kind != "程序") {
+        error = "程序文件不存在或类型错误";
+        return nullptr;
+    }
+    const int pid = state.kernel->Create(name, path, file->content, error);
+    if (!pid) return nullptr;
+    SyncKernelState(state);
     state.processFilter.clear();
     state.processSearch = false;
-    SelectProcess(state, process.pid);
-    AppendLog(state, process.pid, "CREATING → READY；已载入 " + process.name);
-    return state.processes.back();
+    SelectProcess(state, pid);
+    return FindProcess(state, pid);
 }
 
 void RemoveProcess(AppState& state, int pid) {
@@ -465,6 +356,8 @@ void RemoveProcess(AppState& state, int pid) {
     if (iterator == state.processes.end()) return;
     AppendLog(state, pid, iterator->state + " → END；进程已结束");
     const int position = static_cast<int>(std::distance(state.processes.begin(), iterator));
+    state.kernel->Remove(pid);
+    SyncKernelState(state);
     state.processes.erase(iterator);
     if (state.selectedPid == pid) {
         if (state.processes.empty()) {

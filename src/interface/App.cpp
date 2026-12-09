@@ -385,6 +385,11 @@ bool AppComponent::HandleDialogEvent(const Event& event) {
                 return true;
             }
             if (event == Event::Return) {
+                if (state_.draftPolicy == SchedulePolicy::Sjf ||
+                    state_.draftPolicy == SchedulePolicy::Priority) {
+                    state_.dialog.error = "现有内核尚未实现该策略，请选择 FCFS 或 RR";
+                    return true;
+                }
                 ResetProcessSimulation(state_, state_.draftPolicy, state_.draftQuantum);
                 state_.activeTab = 0;
                 CloseDialog();
@@ -577,7 +582,7 @@ void AppComponent::ConfirmCreateProcess() {
         state_.dialog.error = "仅程序文件可作为进程映像";
         return;
     }
-    AddProcess(state_, name, path);
+    if (!AddProcess(state_, name, path, state_.dialog.error)) return;
     state_.activeTab = 0;
     state_.monitorFocus = 0;
     CloseDialog();
@@ -690,8 +695,13 @@ Element AppComponent::RenderProcessDetailsDialog() const {
     body.push_back(theme::LabelValue("优先级", std::to_string(process->priority), 10));
     body.push_back(theme::LabelValue("CPU %", PercentText(ProcessCpuPercent(*process), 1), 10));
     body.push_back(theme::LabelValue("CPU(t)", std::to_string(process->cpuTime), 10));
-    body.push_back(theme::LabelValue("内存", std::to_string(process->memoryKiB) + " KiB", 10));
+    body.push_back(theme::LabelValue("内存", std::to_string(process->memoryUnits) + " 单元", 10));
     body.push_back(theme::LabelValue("PC", PadNumber(process->pc, 2), 10));
+    body.push_back(theme::LabelValue(
+        "指令剩余", std::to_string(process->instructionRemainingTicks) + " tick", 10));
+    body.push_back(
+        theme::LabelValue("I/O 剩余", std::to_string(process->ioRemainingTicks) + " tick", 10));
+    body.push_back(theme::LabelValue("退出码", std::to_string(process->exitCode), 10));
     body.push_back(theme::LabelValue("程序路径", ShortenText(process->path, 38), 10));
     body.push_back(theme::LabelValue("等待原因", process->waitReason, 10));
     body.push_back(text(" "));
@@ -732,7 +742,7 @@ Element AppComponent::RenderKillDialog() const {
             text(process->name) | ftxui::bold,
             text("？"),
         }));
-        body.push_back(text(" 进程内存、线程与 IPC 引用将一并回收，此操作不可撤销。") |
+        body.push_back(text(" 进程内存与 IPC 引用将一并回收，此操作不可撤销。") |
                        ftxui::color(theme::kMuted));
     }
     body.push_back(text(" "));
@@ -797,6 +807,7 @@ Element AppComponent::RenderScheduleDialog() const {
         text("  tick（仅 RR 使用）") | ftxui::color(theme::kMuted),
     }));
     body.push_back(text(" "));
+    body.push_back(ErrorLine(state_.dialog));
     body.push_back(DialogButtons("应用并重置"));
     body.push_back(DialogHint("↑/↓ 选择策略   ←/→ 调整时间片   Enter 应用并重置实验"));
     return DialogFrame("调度设置", vbox(std::move(body)), 66);

@@ -1,8 +1,10 @@
 #ifndef OSDESIGN_INTERFACE_MODEL_H
 #define OSDESIGN_INTERFACE_MODEL_H
 
+#include "interface/KernelSession.h"
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,8 +47,12 @@ struct ProcessInfo {
     std::string name;
     std::string state; // 运行、就绪、等待、挂起
     int cpuTime = 0;
-    int memoryKiB = 0;
+    int memoryUnits = 0;
     int pc = 0;
+    int instructionRemainingTicks = 0;
+    int ioRemainingTicks = 0;
+    int exitCode = 0;
+    int lastReadValue = 0;
     std::string path;
     std::string waitReason;
     int priority = 0;
@@ -98,6 +104,7 @@ struct AppState {
     int tick = 0;
     SchedulePolicy policy = SchedulePolicy::Rr;
     int timeQuantum = 5;
+    std::unique_ptr<KernelSession> kernel = std::make_unique<KernelSession>();
 
     std::deque<bool> cpuBusyWindow;
     // 最近 60 tick 各自结束时的窗口占用率（0–100），用于绘制历史折线。
@@ -112,7 +119,7 @@ struct AppState {
     int toolbarFocus = 0;
     std::vector<LogEntry> logs;
 
-    int memoryUsedUnits = 10;
+    int memoryUsedUnits = 0;
     int memoryTotalUnits = 16;
 
     std::map<std::string, std::vector<FileEntry>> directories;
@@ -138,10 +145,10 @@ struct AppState {
     int draftQuantum = 5;
 };
 
-// 构造与设计稿一致的默认实验状态。
+// 加载仓库示例，创建使用真实内核的默认实验。
 AppState MakeDemoState();
 
-// 推进一个模拟 tick，更新 CPU 采样窗口、进程状态和日志。
+// 推进一个模拟 tick；RR 到期后入队尾并切换下一进程，再次运行从完整时间片开始。
 void AdvanceTick(AppState& state);
 
 // 仅重置进程实验，保留当前目录结构、终端历史和调度策略。
@@ -161,7 +168,8 @@ const ProcessInfo* SelectedProcess(const AppState& state);
 bool MatchesProcessFilter(const ProcessInfo& process, std::string_view filter);
 std::vector<const ProcessInfo*> VisibleProcesses(const AppState& state);
 int VisibleProcessPosition(const AppState& state);
-ProcessInfo& AddProcess(AppState& state, std::string name, std::string path);
+ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error);
+void SyncKernelState(AppState& state);
 void RemoveProcess(AppState& state, int pid);
 void MoveProcessSelection(AppState& state, int delta);
 

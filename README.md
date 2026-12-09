@@ -99,8 +99,14 @@ cmake --build build -j
 ./build/OSDesign --producer-consumer  # 生产者—消费者演示
 ```
 
-界面层当前使用独立于内核调度器的展示状态（进程、文件与终端历史），
-`--rr` 与 `--producer-consumer` 仍运行原有的内核演示路径。
+界面的自动运行、单步和终端 `tick` 共用 `KernelSession`，直接调用现有
+`CPU::execute()`、`Core::RR()`、`Dispatcher` 和 I/O、信号量逻辑。
+进程表中的 PC、CPU 时间、指令剩余时间与状态来自真实 PCB，内存占用来自 `Dram` 分区。
+启动时加载仓库的生产者、消费者和 FCFS 示例，CPU 历史从第一个实际 tick 开始采样。
+`F2` 可切换 FCFS / RR；SJF、优先级尚未实现，界面会提示而不会应用。
+
+文件浏览器仍是界面内的虚拟文件树；运行程序时将当前编辑内容交给内核指令解析器。
+它尚未接入内核文件系统。`--rr` 与 `--producer-consumer` 保留原有演示入口。
 
 ### 使用 CLion
 

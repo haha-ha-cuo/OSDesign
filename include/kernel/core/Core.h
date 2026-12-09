@@ -5,6 +5,7 @@
 #include "kernel/memory/Dram.h"
 #include "kernel/process/PCB.h"
 #include "kernel/process/Process.h"
+#include <iosfwd>
 #include <list>
 #include <queue>
 #include <string>
@@ -29,6 +30,8 @@ public:
     State releaseProcessMemory(const PCB& pcb);
     State setProcessReady(PCB* pcb);
     State loadfile(Process* process, const std::string& filename);
+    // 从指令文本流加载程序；解析失败时保留原程序。
+    State loadProgram(Process* process, std::istream& input);
     Dram dram;
     IpcManager ipc;
     int pid_ = 1;
