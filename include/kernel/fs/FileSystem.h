@@ -1,8 +1,8 @@
 #ifndef OSDESIGN_FILE_SYSTEM_H
 #define OSDESIGN_FILE_SYSTEM_H
 
-#include "FCB.h"
-#include "PCB.h"
+#include "kernel/process/FCB.h"
+#include "kernel/process/PCB.h"
 
 #include <array>
 #include <bitset>

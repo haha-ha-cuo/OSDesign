@@ -1,6 +1,6 @@
 # 进程控制块（PCB）
 
-`include/PCB.h` 定义 PCB，`src/PCB.cpp` 实现。
+`include/kernel/process/PCB.h` 定义 PCB，`src/kernel/process/PCB.cpp` 实现。
 PCB 保存进程信息，不负责创建真实进程、执行调度、分配内存或进行文件 I/O。
 当前仅保留 CPU、MLFQ、优先级调度和界面实际使用的数据及接口，后续按需求增量扩展。
 

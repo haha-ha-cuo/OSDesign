@@ -1,7 +1,7 @@
-#include "CPU.h"
-#include "Core.h"
-#include "Dispatcher.h"
-#include "Dram.h"
+#include "kernel/core/CPU.h"
+#include "kernel/core/Core.h"
+#include "kernel/memory/Dram.h"
+#include "kernel/process/Dispatcher.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -84,6 +84,13 @@ void testSharedBufferInstructions() {
         reader.lastReadValue != 0 || writer.lastReadValue != -7 || reader.programCounter != 3 ||
         reader.CPUTime != 3) {
         throw std::runtime_error("零值写入或读取上下文保存失败");
+    }
+    for (int index : {-1, Dram::sharedBufferSize}) {
+        if (cpu.execute({Instruction::WRITE, index, 42}) != CPU::ERROR ||
+            cpu.execute({Instruction::ACCESS, index}) != CPU::ERROR || reader.programCounter != 3 ||
+            reader.CPUTime != 3 || reader.lastReadValue != 0) {
+            throw std::runtime_error("越界共享访问不得改变进程上下文");
+        }
     }
     Dram::buffer[9999] = 0;
 }

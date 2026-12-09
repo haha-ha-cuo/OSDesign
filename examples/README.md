@@ -8,8 +8,8 @@ cmake --build build -j
 ./build/OSDesign --rr
 ```
 
-使用 `--rr` 启动后自动加载 `main.cpp` 中 `programFiles` 列出的 5 个文件。
-CMake 提供 `examples` 的绝对路径；不带参数直接启动或调试时，默认运行下方的生产者—消费者演示。
+使用 `--rr` 启动后自动加载 `programFiles` 列出的 5 个文件。文件列表见 [Demo.cpp](../src/scenarios/Demo.cpp)。
+直接启动时也运行 RR 演示。CMake 提供 `examples` 的绝对路径。
 每个文件创建一个进程，全部在 `t=0` 按列表顺序进入就绪队列：
 
 | 文件 | 覆盖场景 |
@@ -22,8 +22,7 @@ CMake 提供 `examples` 的绝对路径；不带参数直接启动或调试时�
 
 COMPUTE、ACCESS、WRITE、JUMP、P、V 或 CPU 空闲推进全局时钟；每 tick 同时为单个 I/O 设备的队首请求服务一次。
 I/O 提交、YIELD、EXIT 和调度不消耗 tick，唤醒不抢占当前进程。
-每 tick 等待 100 ms 真实时间，RR 时间片为 5 tick。节拍间隔在 `include/CLOCK.h` 的
-`CLOCK::tickInterval` 中配置，时间片在 `Core::timeQuantum` 中配置。
+每 tick 等待 100 ms 真实时间，RR 时间片为 5 tick。节拍间隔由 `CLOCK::tickInterval` 配置，时间片由 `Core::timeQuantum` 配置。节拍定义见 [CLOCK.h](../include/kernel/core/CLOCK.h)。
 文件末尾未写 EXIT 时按 `EXIT 0` 处理。进程退出码记录在日志中，模拟程序成功完成返回 0。
 
 预期汇总：
@@ -32,16 +31,16 @@ I/O 提交、YIELD、EXIT 和调度不消耗 tick，唤醒不抢占当前进程�
 SUMMARY finished=5 CPU=16 elapsed=17 idle=1 ready=0 blocked=0
 ```
 
-需要更换测试程序或顺序时，修改 `main.cpp` 的 `programFiles` 列表后重新编译。
+需要更换测试程序或顺序时，修改 `Demo.cpp` 的 `programFiles` 列表后重新编译。
 执行 `./build/OSDesign --rr` 可观察调度顺序、唤醒时刻和运行汇总。
 
 ## 带 JUMP 循环和互斥竞争的生产者—消费者
 
 ```bash
-./build/OSDesign
+./build/OSDesign --producer-consumer
 ```
 
-直接在 IDE 中启动调试即可，无需配置参数。加载 `consumer.txt` 和 `producer.txt`，
+在 IDE 中调试时同样传入 `--producer-consumer`。演示加载 `consumer.txt` 和 `producer.txt`，
 各创建一个进程。信号量编号为
 `0=mutex`、`1=full`、`2=empty`，初值分别为 `1、0、2`。
 缓冲区使用 `Dram::buffer[0]` 和 `[1]` 两个槽位，双方都按 0、1 的顺序读写。

@@ -1,6 +1,6 @@
-#include "CPU.h"
-#include "Core.h"
-#include "Dispatcher.h"
+#include "kernel/core/CPU.h"
+#include "kernel/core/Core.h"
+#include "kernel/process/Dispatcher.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -61,9 +61,63 @@ void testBlockedProcesses() {
     }
 }
 
+void testPrivateMemoryLifecycle() {
+    Core core;
+    PCB* first = nullptr;
+    PCB* second = nullptr;
+    if (core.createProcess(first, 6) != Core::SUCCESS ||
+        core.createProcess(second, 4) != Core::SUCCESS ||
+        core.releaseProcessMemory(*first) != Core::FAILURE) {
+        throw std::runtime_error("创建进程应分配私有内存，且不得提前回收");
+    }
+    if (!core.dram.writePrivate(first->pid, 5, 42) || core.dram.readPrivate(first->pid, 5) != 42 ||
+        core.dram.readPrivate(first->pid, 6) || core.dram.readPrivate(second->pid, 0) != 0 ||
+        !core.ipc.send(first->pid, second->pid, 17) ||
+        !core.ipc.createShared(first->pid, "lifetime", 1)) {
+        throw std::runtime_error("进程创建后应可访问私有内存和本内核的通信资源");
+    }
+
+    first->state = PCB::END;
+    if (core.releaseProcessMemory(*first) != Core::SUCCESS ||
+        core.releaseProcessMemory(*first) != Core::FAILURE || first->state != PCB::END) {
+        throw std::runtime_error("内存应只回收一次，并保留已退出的 PCB");
+    }
+    if (core.dram.readPrivate(first->pid, 5) || core.ipc.send(second->pid, first->pid, 17) ||
+        core.ipc.attachShared(second->pid, "lifetime")) {
+        throw std::runtime_error("退出时应清理该进程的私有内存、邮箱及最后一个共享区引用");
+    }
+
+    PCB* third = nullptr;
+    if (core.createProcess(third, 7) != Core::FAILURE || third != nullptr ||
+        core.dram.getPCBList()[2].state != PCB::BLANK) {
+        throw std::runtime_error("不连续的空闲空间不能用于分配，失败也不得占用 PCB");
+    }
+    if (core.createProcess(third, 3) != Core::SUCCESS || third->pid != second->pid + 1) {
+        throw std::runtime_error("分配失败后应能重试，且不得消耗 PID");
+    }
+    const auto partitions = core.dram.memoryPartitions();
+    if (partitions.size() != 4 || partitions.front().start != 0 || partitions.front().units != 3 ||
+        partitions.front().pid != third->pid) {
+        throw std::runtime_error("首次适应应选用第一个足够大的空闲分区");
+    }
+
+    third->state = PCB::END;
+    second->state = PCB::END;
+    if (core.releaseProcessMemory(*third) != Core::SUCCESS ||
+        core.releaseProcessMemory(*second) != Core::SUCCESS) {
+        throw std::runtime_error("退出时回收私有内存失败");
+    }
+    const auto free = core.dram.memoryPartitions();
+    if (free.size() != 1 || free.front().start != 0 ||
+        free.front().units != Dram::privateMemoryUnits || free.front().pid != 0) {
+        throw std::runtime_error("回收应合并左右相邻的空闲分区");
+    }
+}
+
 int main() {
     try {
         testBlockedProcesses();
+        testPrivateMemoryLifecycle();
         Core core;
         for (PCB& slot : core.dram.getPCBList()) {
             PCB* pcb = nullptr;

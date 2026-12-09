@@ -1,9 +1,9 @@
 #ifndef OSDESIGN_CPU_H
 #define OSDESIGN_CPU_H
 
-#include "Core.h"
-#include "Instruction.h"
-#include "PCB.h"
+#include "kernel/core/Core.h"
+#include "kernel/process/PCB.h"
+#include "kernel/program/Instruction.h"
 
 class CPU {
 public:

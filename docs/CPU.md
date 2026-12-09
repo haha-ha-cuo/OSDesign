@@ -1,6 +1,6 @@
 # CPU 模块
 
-`include/CPU.h` 声明接口，`src/CPU.cpp` 实现。一个 CPU 对象代表一个模拟核心。
+`include/kernel/core/CPU.h` 声明接口，`src/kernel/core/CPU.cpp` 实现。一个 CPU 对象代表一个模拟核心。
 
 ## 职责与状态
 

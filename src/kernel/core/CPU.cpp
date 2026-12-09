@@ -1,7 +1,7 @@
-#include "../include/CPU.h"
-#include "Core.h"
-#include "Dispatcher.h"
-#include "Dram.h"
+#include "kernel/core/CPU.h"
+#include "kernel/core/Core.h"
+#include "kernel/memory/Dram.h"
+#include "kernel/process/Dispatcher.h"
 
 void CPU::contextShifter() {
     if (pcb != nullptr && pcb->state == PCB::RUNNING) {
@@ -63,12 +63,18 @@ CPU::State CPU::execute(Instruction instruction) {
             return END;
 
         case Instruction::ACCESS:
+            if (!Dram::validSharedIndex(instruction.argument)) {
+                return ERROR;
+            }
             pcb->lastReadValue = Dram::buffer[instruction.argument];
             ++pcb->CPUTime;
             ++pcb->programCounter;
             return CONTINUE;
 
         case Instruction::WRITE:
+            if (!Dram::validSharedIndex(instruction.argument)) {
+                return ERROR;
+            }
             Dram::buffer[instruction.argument] = instruction.value;
             ++pcb->CPUTime;
             ++pcb->programCounter;

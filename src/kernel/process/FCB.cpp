@@ -1,4 +1,4 @@
-#include "../include/FCB.h"
+#include "kernel/process/FCB.h"
 
 void FCB::reset() {
     *this = FCB{};

@@ -1,9 +1,9 @@
 #ifndef OSDESIGN_USER_THREAD_H
 #define OSDESIGN_USER_THREAD_H
 
-#include "CPU.h"
-#include "Instruction.h"
-#include "PCB.h"
+#include "kernel/core/CPU.h"
+#include "kernel/process/PCB.h"
+#include "kernel/program/Instruction.h"
 
 #include <cstddef>
 #include <deque>

@@ -1,6 +1,6 @@
-#include "FileSystem.h"
-#include "Process.h"
-#include "UserThread.h"
+#include "kernel/fs/FileSystem.h"
+#include "kernel/process/Process.h"
+#include "kernel/process/UserThread.h"
 
 #include <algorithm>
 #include <cstdlib>

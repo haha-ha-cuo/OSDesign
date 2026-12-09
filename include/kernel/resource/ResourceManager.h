@@ -1,0 +1,56 @@
+#ifndef OSDESIGN_RESOURCE_MANAGER_H
+#define OSDESIGN_RESOURCE_MANAGER_H
+
+#include <deque>
+#include <map>
+#include <optional>
+#include <span>
+#include <vector>
+
+class ResourceManager {
+public:
+    enum class Policy { Ordered, Banker, Detection };
+    enum class RequestResult { Granted, Waiting, Rejected };
+    using Quantities = std::vector<int>;
+
+    struct Recovery {
+        int victim;
+        std::vector<int> granted; // 资源释放后按等待顺序获批的 PID。
+    };
+
+    // 资源编号由 total 中的顺序决定，每种资源必须有正数份。
+    ResourceManager(Quantities total, Policy policy);
+
+    bool registerProcess(int pid, Quantities maximum);
+    RequestResult request(int pid, std::span<const int> amounts);
+    // 空值表示无效操作；成功时返回此次释放后获批的等待者。
+    std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
+    std::optional<std::vector<int>> removeProcess(int pid);
+
+    std::span<const int> available() const { return available_; }
+    std::optional<std::vector<int>> safeSequence() const;
+    std::vector<int> detectDeadlock() const;
+    // 检测模式中回收一个死锁进程的资源记录，受害 PID 取检测结果中的最大值。
+    std::optional<Recovery> recoverOne();
+
+private:
+    struct ProcessResources {
+        Quantities maximum;
+        Quantities held;
+        std::optional<Quantities> pending;
+    };
+
+    bool validAmounts(std::span<const int> amounts) const;
+    bool canGrant(int pid, std::span<const int> amounts) const;
+    std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> amounts) const;
+    void grant(ProcessResources& process, std::span<const int> amounts);
+    std::vector<int> retryWaiters();
+
+    Policy policy_;
+    Quantities total_;
+    Quantities available_;
+    std::map<int, ProcessResources> processes_;
+    std::deque<int> waiting_;
+};
+
+#endif

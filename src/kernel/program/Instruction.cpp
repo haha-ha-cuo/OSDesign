@@ -1,4 +1,5 @@
-#include "../include/Instruction.h"
+#include "kernel/program/Instruction.h"
+#include "kernel/memory/Dram.h"
 
 #include <sstream>
 #include <stdexcept>
@@ -42,8 +43,8 @@ Instruction Instruction::parseInstruction(const std::string& line) {
                 throw std::invalid_argument("跳转目标不能为负数：" + operation);
             }
         } else if (instruction.type == ACCESS || instruction.type == WRITE) {
-            if (instruction.argument < 0) {
-                throw std::invalid_argument("缓冲区下标不能为负数：" + operation);
+            if (!Dram::validSharedIndex(instruction.argument)) {
+                throw std::invalid_argument("共享缓冲区下标越界：" + operation);
             }
         } else if (instruction.type == P || instruction.type == V) {
             if (instruction.argument < 0 || instruction.argument > 2) {

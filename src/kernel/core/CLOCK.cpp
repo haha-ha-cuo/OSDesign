@@ -1,6 +1,6 @@
-#include "../include/CLOCK.h"
-#include "Core.h"
-#include "FileSystem.h"
+#include "kernel/core/CLOCK.h"
+#include "kernel/core/Core.h"
+#include "kernel/fs/FileSystem.h"
 
 #include <cstdlib>
 #include <iostream>

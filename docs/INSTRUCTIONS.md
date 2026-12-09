@@ -21,7 +21,7 @@ COMPUTE 3
 
 ## 演示流程
 
-入口位于 `main.cpp`。
+命令行入口位于 `main.cpp`，演示运行逻辑位于 `src/scenarios/Demo.cpp`。
 
 1. `Core::createProcess()` 在主存固定的 16 个 PCB 槽位中寻找 BLANK 槽位，
    分配 PID，将状态改为 CREATING。

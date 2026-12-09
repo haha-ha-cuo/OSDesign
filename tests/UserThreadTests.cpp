@@ -1,6 +1,6 @@
-#include "UserThread.h"
+#include "kernel/process/UserThread.h"
 
-#include "Process.h"
+#include "kernel/process/Process.h"
 
 #include <iostream>
 #include <stdexcept>

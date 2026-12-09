@@ -1,14 +1,14 @@
 # 全局时钟与实时节拍
 
 `CLOCK::t` 保存全局逻辑 tick 数，`CLOCK::tick(1)` 将其增加一次。
-真实时间等待和 I/O 服务封装在 `src/CLOCK.cpp` 的静态方法 `CLOCK::advanceClock(Core&)` 中。
-`main` 在加载完成后调用 `CLOCK::reset()`，每轮统一调用 `CLOCK::advanceClock(core)`，
+真实时间等待和 I/O 服务封装在 `src/kernel/core/CLOCK.cpp` 的静态方法 `CLOCK::advanceClock(Core&)` 中。
+`scenarios::runDemo` 在加载完成后调用 `CLOCK::reset()`，每轮统一调用 `CLOCK::advanceClock(core)`，
 节拍到达后才执行 CPU 的一个 tick。
 
 ## 真实时间驱动
 
 - 使用 `std::chrono::steady_clock`，不受系统日期调整影响。
-- 默认 `CLOCK::tickInterval` 为 100 ms；调整 `include/CLOCK.h` 中的这个常量即可改变模拟速度。
+- 默认 `CLOCK::tickInterval` 为 100 ms；调整 `include/kernel/core/CLOCK.h` 中的这个常量即可改变模拟速度。
 - 启动前完成程序加载，然后设置首个节拍的计时基准。
 - 每次调用累加下一次截止时刻，通过 `std::this_thread::sleep_until()` 等待。
 - 按固定截止时刻等待，避免每轮计算和日志耗时不断累积到节拍间隔中。

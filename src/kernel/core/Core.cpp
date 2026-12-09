@@ -1,17 +1,31 @@
-#include "../include/Core.h"
-#include "CPU.h"
-#include "Dispatcher.h"
-#include "IO.h"
-#include "PCB.h"
+#include "kernel/core/Core.h"
+#include "kernel/core/CPU.h"
+#include "kernel/core/IO.h"
+#include "kernel/process/Dispatcher.h"
+#include "kernel/process/PCB.h"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
-Core::State Core::createProcess(PCB*& pcb) {
+Core::State Core::createProcess(PCB*& pcb, int memoryUnits) {
+    pcb = nullptr;
     for (PCB& slot : dram.getPCBList()) {
         if (slot.state == PCB::BLANK) {
+            if (!dram.allocateMemory(pid_, memoryUnits)) {
+                return FAILURE;
+            }
+            try {
+                if (!ipc.registerProcess(pid_)) {
+                    dram.releaseMemory(pid_);
+                    return FAILURE;
+                }
+            } catch (...) {
+                dram.releaseMemory(pid_);
+                throw;
+            }
             slot = PCB{};
             slot.state = PCB::CREATING;
             slot.pid = allocatePid();
@@ -19,7 +33,6 @@ Core::State Core::createProcess(PCB*& pcb) {
             return SUCCESS;
         }
     }
-    pcb = nullptr;
     return FAILURE;
 }
 
@@ -33,6 +46,18 @@ Core::State Core::createChildProcess(PCB* pcb) {
     }
     child->ppid = pcb->pid;
     pcb->childrens.push_back(child);
+    return SUCCESS;
+}
+
+Core::State Core::releaseProcessMemory(const PCB& pcb) {
+    const auto isOwned = [&pcb](const PCB& slot) { return &slot == &pcb; };
+    if (pcb.state != PCB::END || !std::ranges::any_of(dram.getPCBList(), isOwned)) {
+        return FAILURE;
+    }
+    if (!dram.releaseMemory(pcb.pid)) {
+        return FAILURE;
+    }
+    ipc.removeProcess(pcb.pid);
     return SUCCESS;
 }
 
