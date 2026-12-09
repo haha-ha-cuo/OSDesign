@@ -1,7 +1,7 @@
 # 线程机制代码实现说明
 
 > 教材依据：第 2 章 2.5“线程的概念”、2.6“线程的实现”；对应“用户级线程的创建、调度与撤销”。
-> 相关文件：[`include/UserThread.h`](../include/UserThread.h)、[`src/UserThread.cpp`](../src/UserThread.cpp)、[`tests/UserThreadTests.cpp`](../tests/UserThreadTests.cpp)。
+> 相关文件：[`include/kernel/process/UserThread.h`](../include/kernel/process/UserThread.h)、[`src/kernel/process/UserThread.cpp`](../src/kernel/process/UserThread.cpp)、[`tests/UserThreadTests.cpp`](../tests/UserThreadTests.cpp)。
 > 外存访问部分见 [`EXTERNAL_STORAGE_CODE.md`](EXTERNAL_STORAGE_CODE.md)。
 
 ## 1. 实现目标与边界
@@ -23,7 +23,7 @@
 | 撤销当前/非当前线程 | `kill` |
 | 线程状态查询 | `threads`、`finished`、`currentTid` |
 | 进程结束回写 | `finishProcessIfDone` |
-| 命令行演示 | `thread new/run/list/kill/demo/reset` |
+| 测试/API | `UserThreadScheduler`、`UserThreadTests` |
 | 测试 | `tests/UserThreadTests.cpp` |
 
 不实现：
@@ -224,34 +224,29 @@ UserThreadScheduler    → 选择该进程内的线程
 CPU::execute           → 执行一条指令
 ```
 
-当前命令行演示用独立的假进程承载线程，不参与 `Dispatcher`，避免两套调度同时推进同一个 PCB。
+线程调度使用独立的 `PCB`/`Process` 承载，不参与 `Dispatcher`，避免两套调度同时推进同一个 PCB。
 
-## 8. 命令行演示
+## 8. 使用方式
 
-入口仍是 `OSDESIGN_FS=demo`（外存与线程共用这个临时控制台）：
+当前没有单独的线程命令行；通过 `UserThreadScheduler` API 或 `UserThreadTests` 验证：
 
-```text
-thread new <name> <ticks>   创建 COMPUTE 线程
-thread run <n>              执行 n 个线程 tick
-thread list                 查看 TID/状态/PC/剩余/累计 CPU
-thread kill <tid>           撤销线程
-thread demo <n> <ticks>     新建会话 + n 个线程跑完
-thread reset                清空线程会话
+```cpp
+PCB pcb{};
+Process process;
+process.pcb = &pcb;
+pcb.process = &process;
+pcb.state = PCB::RUNNING;
+CPU cpu;
+cpu.pcb = &pcb;
+
+UserThreadScheduler scheduler(&pcb, 2);
+int tid = scheduler.create("worker", {Instruction{Instruction::COMPUTE, 5}});
+while (!scheduler.finished()) {
+    scheduler.step(cpu);
+}
+scheduler.kill(tid); // 也可在运行中撤销
 ```
 
-示例：
-
-```text
-thread new a 5
-thread new b 3
-thread run 3
-thread list
-thread kill 2
-thread run 20
-thread reset
-```
-
-`thread new` 在线程会话结束后会自动新建会话；`thread demo` 总是新建会话。
 
 ## 9. 测试
 
@@ -266,15 +261,15 @@ thread reset
 7. `IO` 程序与空程序被拒绝；
 8. 所有线程结束后 `PCB::END`。
 
-手工验证：
+验证命令：
 
 ```bash
-g++ -std=c++20 -iquote include -Isrc tests/UserThreadTests.cpp src/*.cpp \
-    -o build/UserThreadTests
-./build/UserThreadTests
+cmake -S . -B build
+cmake --build build -j
+ctest --test-dir build --output-on-failure
 ```
 
-CMake 已把 `src/UserThread.cpp` 和 `tests/UserThreadTests.cpp` 加入构建。
+`UserThreadTests` 通过；`ctest` 当前 10/10 通过。CMake 已把 `src/kernel/process/UserThread.cpp` 和 `tests/UserThreadTests.cpp` 加入构建。
 
 ## 10. 复杂度与限制
 

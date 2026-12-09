@@ -1,8 +1,6 @@
 #include "kernel/core/CLOCK.h"
 #include "kernel/core/Core.h"
-#include "kernel/fs/FileSystem.h"
 
-#include <cstdlib>
 #include <iostream>
 #include <thread>
 
@@ -12,10 +10,6 @@ std::chrono::steady_clock::time_point CLOCK::nextTick{};
 void CLOCK::reset() {
     t = 0;
     nextTick = std::chrono::steady_clock::now();
-    const int filesystemResult = runFileSystemFromEnvironment();
-    if (filesystemResult >= 0) {
-        std::exit(filesystemResult);
-    }
 }
 
 void CLOCK::advanceClock(Core& core) {
