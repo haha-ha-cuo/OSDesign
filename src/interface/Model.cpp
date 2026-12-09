@@ -100,6 +100,13 @@ std::vector<bool> MakeBusyPattern() {
     return busy;
 }
 
+void AppendCpuSample(AppState& state, bool busy) {
+    state.cpuBusyWindow.push_back(busy);
+    if (state.cpuBusyWindow.size() > kCpuWindow) state.cpuBusyWindow.pop_front();
+    state.cpuUsageHistory.push_back(CpuPercent(state));
+    if (state.cpuUsageHistory.size() > kCpuWindow) state.cpuUsageHistory.pop_front();
+}
+
 void ClampScroll(AppState& state) {
     const auto visible = VisibleProcesses(state);
     const int maxScroll = std::max(0, static_cast<int>(visible.size()) - kProcessRowsPerPage);
@@ -152,7 +159,8 @@ AppState MakeDemoState() {
     state.diskUsedBlocks = 24;
 
     const std::vector<bool> busy = MakeBusyPattern();
-    state.cpuBusyWindow.assign(busy.begin(), busy.end());
+    for (bool sample : busy)
+        AppendCpuSample(state, sample);
     std::vector<int> busyPositions;
     for (int index = 0; index < kCpuWindow; ++index) {
         if (busy[static_cast<std::size_t>(index)]) busyPositions.push_back(index);
@@ -324,10 +332,7 @@ void AdvanceTick(AppState& state) {
             process.cpuWindow.pop_front();
         }
     }
-    state.cpuBusyWindow.push_back(busy);
-    while (static_cast<int>(state.cpuBusyWindow.size()) > kCpuWindow) {
-        state.cpuBusyWindow.pop_front();
-    }
+    AppendCpuSample(state, busy);
 }
 
 void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum) {
@@ -337,6 +342,7 @@ void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum)
     state.policy = policy;
     state.timeQuantum = std::clamp(quantum, 1, 20);
     state.cpuBusyWindow.clear();
+    state.cpuUsageHistory.clear();
     state.processes = demo.processes;
     for (ProcessInfo& process : state.processes)
         process.cpuWindow.clear();
@@ -412,6 +418,9 @@ std::vector<const ProcessInfo*> VisibleProcesses(const AppState& state) {
     for (const ProcessInfo& process : state.processes) {
         if (MatchesProcessFilter(process, state.processFilter)) visible.push_back(&process);
     }
+    std::sort(visible.begin(), visible.end(), [&state](const auto* left, const auto* right) {
+        return state.processSortDescending ? left->pid > right->pid : left->pid < right->pid;
+    });
     return visible;
 }
 

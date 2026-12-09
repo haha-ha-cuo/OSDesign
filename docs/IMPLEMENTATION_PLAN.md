@@ -239,7 +239,7 @@ public:
     static constexpr int BLOCK_COUNT = 64;
     static constexpr int INODE_COUNT = 32;
     static constexpr int INODE_SIZE = 128;
-    static constexpr int NAME_MAX = 14;
+    static constexpr int MAX_NAME_LENGTH = 14;
     static constexpr int DIRECT_BLOCKS = 10;
     static constexpr int DIR_ENTRY_SIZE = 16;
     static constexpr int INDEX_POINTERS = BLOCK_SIZE / sizeof(int);

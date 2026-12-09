@@ -31,6 +31,21 @@ const ftxui::Color kStripe = ftxui::Color::RGB(0x1B, 0x1B, 0x1B);
 const ftxui::Color kControl = ftxui::Color::RGB(0x29, 0x29, 0x29);
 const ftxui::Color kGrid = ftxui::Color::RGB(0x2D, 0x2D, 0x2D);
 
+void HitRegions::Clear() {
+    regions_.clear();
+}
+
+Element HitRegions::Bind(int action, Element element) {
+    regions_.push_back({action});
+    return std::move(element) | ftxui::reflect(regions_.back().box);
+}
+
+const HitRegion* HitRegions::Find(int x, int y) const {
+    for (const auto& region : regions_)
+        if (region.box.Contain(x, y)) return &region;
+    return nullptr;
+}
+
 int TextWidth(std::string_view text) {
     return ftxui::string_width(text);
 }
@@ -69,12 +84,13 @@ Element Panel(std::string_view title, Element body) {
            ftxui::bgcolor(kPanel);
 }
 
-Element TabBar(int activeTab) {
+Element TabBar(int activeTab, std::array<ftxui::Box, 3>& boxes) {
     const char* labels[] = {"1 活动监视器", "2 文件资源管理器", "3 终端"};
     Elements tabs;
     tabs.push_back(text("  "));
     for (int index = 0; index < 3; ++index) {
         const bool active = index == activeTab;
+        const int width = TextWidth(labels[index]) + 4;
         Element label = hbox({
             text(" "),
             text(labels[index]) | ftxui::color(active ? kText : kMuted) |
@@ -82,10 +98,14 @@ Element TabBar(int activeTab) {
             filler(),
         });
         label = label | ftxui::bgcolor(active ? kHeader : kBackground);
-        Element indicator =
-            text(std::string(24, ' ')) | ftxui::bgcolor(active ? kAccent : kBackground);
+        std::string line;
+        for (int column = 0; column < width; ++column)
+            line += "─";
+        Element indicator = text(line) | ftxui::color(active ? kAccent : kBorder);
         tabs.push_back(vbox({std::move(label), std::move(indicator)}) |
-                       ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 24));
+                       ftxui::size(ftxui::WIDTH, ftxui::EQUAL, width) |
+                       ftxui::reflect(boxes[static_cast<std::size_t>(index)]));
+        tabs.push_back(text("  "));
     }
     tabs.push_back(filler());
     return vbox({
@@ -119,15 +139,39 @@ Element FlexibleBar(double ratio) {
                const int cellCount = canvas.width() / 2;
                if (cellCount <= 0) return;
                const int filledCells = static_cast<int>(ratio * cellCount);
-               for (int index = 0; index < cellCount; index += 2) {
+               for (int index = 0; index < cellCount; ++index) {
                    ftxui::Cell cell;
                    const bool filled = index < filledCells;
-                   cell.character = filled ? "█" : "░";
+                   cell.character = index % 2 == 0 ? (filled ? "█" : "░") : " ";
                    cell.foreground_color = filled ? kText : kBorder;
+                   cell.background_color = kPanel;
                    canvas.DrawCell(index * 2, 0, cell);
                }
            }) |
            ftxui::flex | ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 1);
+}
+
+Element LargePercent(std::string_view value) {
+    const char* digits[][3] = {
+        {"█▀█", "█ █", "█▄█"}, {" ▀█", "  █", "  █"}, {"▀▀█", "█▀▀", "█▄▄"}, {"▀▀█", " ▀█", "▄▄█"},
+        {"█ █", "▀▀█", "  █"}, {"█▀▀", "▀▀█", "▄▄█"}, {"█▀▀", "█▀█", "█▄█"}, {"▀▀█", "  █", "  █"},
+        {"█▀█", "█▀█", "█▄█"}, {"█▀█", "▀▀█", "▄▄█"},
+    };
+    const char* percent[] = {"▪ ╱", " ╱ ", "╱ ▪"};
+    Elements rows;
+    for (int row = 0; row < 3; ++row) {
+        std::string line;
+        for (char ch : value) {
+            if (!line.empty()) line += ' ';
+            if (ch >= '0' && ch <= '9') line += digits[ch - '0'][row];
+            else if (ch == '.')
+                line += row == 2 ? "▪" : " ";
+            else if (ch == '%')
+                line += percent[row];
+        }
+        rows.push_back(text(line) | ftxui::color(kText));
+    }
+    return vbox(std::move(rows));
 }
 
 Element SolidBackground(const ftxui::Color& color) {

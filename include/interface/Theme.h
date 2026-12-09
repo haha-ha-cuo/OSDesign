@@ -2,11 +2,30 @@
 #define OSDESIGN_INTERFACE_THEME_H
 
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
 
+#include <array>
+#include <deque>
 #include <string>
 #include <string_view>
 
 namespace interface::theme {
+
+struct HitRegion {
+    int action;
+    ftxui::Box box{0, -1, 0, -1};
+};
+
+// 每次渲染前清空，再按实际布局登记；对象须比本帧元素存活更久。
+class HitRegions {
+public:
+    void Clear();
+    ftxui::Element Bind(int action, ftxui::Element element);
+    const HitRegion* Find(int x, int y) const;
+
+private:
+    std::deque<HitRegion> regions_;
+};
 
 extern const ftxui::Color kBackground;
 extern const ftxui::Color kPanel;
@@ -32,8 +51,8 @@ ftxui::Element Cell(std::string_view text, int width);
 // 统一的面板：标题行、分隔线、内容与细边框。
 ftxui::Element Panel(std::string_view title, ftxui::Element body);
 
-// 顶部应用切换标签栏，高度固定为 4 行。
-ftxui::Element TabBar(int activeTab);
+// 顶部标签栏高 4 行；渲染时写入点击区域，boxes 须比返回的元素存活更久。
+ftxui::Element TabBar(int activeTab, std::array<ftxui::Box, 3>& boxes);
 
 // 图标按钮的视觉效果，聚焦时使用更亮的背景。
 ftxui::Element IconButton(std::string_view glyph, const ftxui::Color& glyphColor, bool focused);
@@ -43,6 +62,9 @@ ftxui::Element SegmentedBar(double ratio, int segments);
 
 // 内存面板使用可伸缩的分段条，避免固定段数把左右两个摘要面板挤成不等宽。
 ftxui::Element FlexibleBar(double ratio);
+
+// 用三行字符放大百分比，适用于摘要区域。
+ftxui::Element LargePercent(std::string_view value);
 
 // 用整块字符铺满可用区域，作为对话框的不透明背景。
 ftxui::Element SolidBackground(const ftxui::Color& color);

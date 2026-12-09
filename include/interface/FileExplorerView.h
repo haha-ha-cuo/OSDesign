@@ -2,6 +2,9 @@
 #define OSDESIGN_INTERFACE_FILE_EXPLORER_VIEW_H
 
 #include "interface/Model.h"
+#include "interface/Theme.h"
+
+#include <chrono>
 
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -12,9 +15,12 @@ namespace interface {
 class FileExplorerView {
 public:
     ftxui::Element Render(const AppState& state) const;
-    bool OnEvent(AppState& state, const ftxui::Event& event);
+    bool OnEvent(AppState& state, ftxui::Event event);
 
 private:
+    mutable theme::HitRegions hits_;
+    std::string lastClickedPath_;
+    std::chrono::steady_clock::time_point lastClick_;
     bool HandleLocations(AppState& state, const ftxui::Event& event);
     bool HandleFiles(AppState& state, const ftxui::Event& event);
     void MoveLocationSelection(AppState& state, int delta);

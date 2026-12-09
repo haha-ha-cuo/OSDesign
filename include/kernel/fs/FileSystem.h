@@ -26,7 +26,7 @@ public:
     static constexpr int BLOCK_SIZE = 1024;
     static constexpr int BLOCK_COUNT = 64;
     static constexpr int INODE_COUNT = 32;
-    static constexpr int NAME_MAX = 14;
+    static constexpr int MAX_NAME_LENGTH = 14;
     static constexpr int ROOT_INO = 1;
     static constexpr int INVALID = -1;
     static constexpr int DATA_FIRST = 7;

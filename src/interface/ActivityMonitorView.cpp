@@ -6,6 +6,7 @@
 #include <ftxui/dom/canvas.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -32,6 +33,19 @@ constexpr int kPcWidth = 4;
 constexpr int kPathWidth = 30;
 constexpr int kWaitWidth = 26;
 constexpr int kTableRows = 8;
+enum MonitorAction {
+    Create,
+    Suspend,
+    Wake,
+    Kill,
+    Toggle,
+    Step,
+    Search,
+    Sort,
+    Schedule,
+    Help,
+    ProcessBase = 1000
+};
 
 const char* const kToolbarLabels[] = {"新建进程", "挂起进程", "唤醒进程",
                                       "结束进程", "暂停模拟", "单步推进"};
@@ -60,34 +74,67 @@ Element YLabel(std::string value) {
 }
 
 Element CpuChart(const AppState& state) {
-    const std::vector<bool> samples(state.cpuBusyWindow.begin(), state.cpuBusyWindow.end());
+    const auto samples = state.cpuUsageHistory;
     return ftxui::canvas([samples](ftxui::Canvas& canvas) {
                const int width = canvas.width();
                const int height = canvas.height();
                if (width <= 1 || height <= 1) return;
-               for (int column = 0; column <= 12; ++column) {
-                   const int x = (width - 1) * column / 12;
-                   canvas.DrawPointLine(x, 0, x, height - 1, theme::kGrid);
-               }
-               for (int row = 0; row <= 6; ++row) {
-                   const int y = (height - 1) * row / 6;
-                   canvas.DrawPointLine(0, y, width - 1, y, theme::kGrid);
-               }
-               int previousX = -1;
-               int previousY = 0;
-               for (int index = 0; index < static_cast<int>(samples.size()); ++index) {
-                   // 不足 60 tick 时把数据对齐到右侧，左侧保持空白。
-                   const int slot = kCpuWindow - static_cast<int>(samples.size()) + index;
-                   const int x = (width - 1) * slot / (kCpuWindow - 1);
-                   const int y = samples[static_cast<std::size_t>(index)] ? 1 : height - 2;
-                   if (previousX >= 0) {
-                       canvas.DrawPointLine(previousX, previousY, x, previousY, theme::kAccent);
-                       canvas.DrawPointLine(x, previousY, x, y, theme::kAccent);
+               // 网格与折线分别着色，交点优先显示折线。
+               for (int row = 0; row < height / 4; ++row) {
+                   for (int column = 0; column < width / 2; ++column) {
+                       const bool vertical = column % 4 == 0 || column == width / 2 - 1;
+                       const bool horizontal = row % 2 == 0 || row == height / 4 - 1;
+                       ftxui::Cell cell;
+                       cell.character =
+                           horizontal ? (vertical ? "┼" : "─") : (vertical ? "│" : " ");
+                       cell.foreground_color = theme::kGrid;
+                       cell.background_color = theme::kPanel;
+                       canvas.DrawCell(column * 2, row * 4, cell);
                    }
-                   previousX = x;
-                   previousY = y;
                }
-               if (previousX >= 0) canvas.DrawPoint(previousX, previousY, true, theme::kAccent);
+               const int columns = width / 2;
+               const int rows = height / 4;
+               if (samples.empty() || columns == 0 || rows == 0) return;
+               /**
+                * 在字符边界上连接线段：斜线端点与上下边线共用角点，
+                * 避免中心横线接斜线时出现半格断口。先插值，再量化到显示高度。
+                */
+               const double start =
+                   columns * static_cast<double>(kCpuWindow - samples.size()) / (kCpuWindow - 1);
+               auto heightAt = [&](double x) {
+                   const double position =
+                       std::clamp(x * (kCpuWindow - 1) / columns -
+                                      (kCpuWindow - static_cast<int>(samples.size())),
+                                  0.0, static_cast<double>(samples.size() - 1));
+                   const auto index = static_cast<std::size_t>(position);
+                   const double fraction = position - index;
+                   const double percent =
+                       index + 1 == samples.size()
+                           ? samples[index]
+                           : samples[index] * (1.0 - fraction) + samples[index + 1] * fraction;
+                   return static_cast<int>(std::lround((100.0 - percent) * rows / 100.0));
+               };
+               auto draw = [&](int x, int y, const char* glyph) {
+                   ftxui::Cell cell;
+                   cell.character = glyph;
+                   cell.foreground_color = theme::kAccent;
+                   cell.background_color = theme::kPanel;
+                   canvas.DrawCell(x * 2, y * 4, cell);
+               };
+               for (int x = std::min(columns - 1, static_cast<int>(std::ceil(start))); x < columns;
+                    ++x) {
+                   const int left = heightAt(x);
+                   const int right = heightAt(x + 1);
+                   if (left == right) {
+                       draw(x, std::min(left, rows - 1), left == rows ? "▁" : "▔");
+                   } else if (std::abs(left - right) == 1) {
+                       draw(x, std::min(left, right), left > right ? "╱" : "╲");
+                   } else {
+                       // 一列内跨越多行时以竖线连接陡峭段，不增加虚假的水平平台。
+                       for (int y = std::min(left, right); y < std::max(left, right); ++y)
+                           draw(x, y, "│");
+                   }
+               }
            }) |
            ftxui::flex;
 }
@@ -100,6 +147,7 @@ Element CpuPanel(const AppState& state) {
             CpuChart(state) | ftxui::flex,
         }) | ftxui::flex,
         hbox({
+            text("    "),
             text("-60t") | ftxui::color(theme::kMuted),
             filler(),
             text("-30t") | ftxui::color(theme::kMuted),
@@ -110,26 +158,25 @@ Element CpuPanel(const AppState& state) {
     });
     Element summary = vbox({
                           text(" "),
-                          text(PercentText(CpuPercent(state), 0)) | ftxui::bold,
+                          hbox({text(" "), theme::LargePercent(PercentText(CpuPercent(state), 0))}),
                           filler(),
                       }) |
-                      ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 9);
+                      ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 17) | ftxui::notflex;
     return theme::Panel("CPU", hbox({std::move(summary), std::move(chart) | ftxui::flex}));
 }
 
 Element MemoryPanel(const AppState& state) {
-    Element summary = vbox({
-                          text(" "),
-                          text(PercentText(MemoryPercent(state), 1)) | ftxui::bold,
-                          filler(),
-                      }) |
-                      ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 15);
-    Element bar = vbox({
-        text(" "),
-        theme::FlexibleBar(MemoryPercent(state) / 100.0),
-        filler(),
-    });
-    return theme::Panel("内存", hbox({std::move(summary), std::move(bar) | ftxui::flex}));
+    return theme::Panel("内存", hbox({
+                                    text(" "),
+                                    vbox({
+                                        text(" "),
+                                        theme::LargePercent(PercentText(MemoryPercent(state), 1)),
+                                        text(" "),
+                                        theme::FlexibleBar(MemoryPercent(state) / 100.0),
+                                        filler(),
+                                    }) | ftxui::flex,
+                                    text(" "),
+                                }));
 }
 
 Element TableHeader() {
@@ -166,7 +213,7 @@ Element ProcessRow(const ProcessInfo& process, bool selected, bool striped) {
     return hbox(std::move(cells)) | ftxui::bgcolor(rowBackground) | ftxui::color(theme::kText);
 }
 
-Element SearchArea(const AppState& state) {
+Element SearchArea(const AppState& state, theme::HitRegions& hits) {
     Element search;
     if (state.processSearch) {
         search = hbox({
@@ -179,22 +226,23 @@ Element SearchArea(const AppState& state) {
         search = text("[/ 搜索名称或 PID]") | ftxui::color(theme::kMuted);
     }
     return hbox({
-        std::move(search),
+        hits.Bind(Search, std::move(search)),
         text("   "),
-        text("[PID ↑]") | ftxui::color(theme::kMuted),
+        hits.Bind(Sort, text(state.processSortDescending ? "[PID ↓]" : "[PID ↑]") |
+                            ftxui::color(theme::kMuted)),
         text(" "),
     });
 }
 
-Element ProcessPanel(const AppState& state) {
+Element ProcessPanel(const AppState& state, theme::HitRegions& hits) {
     const int focusedIcon = state.monitorFocus == 1 ? state.toolbarFocus : -1;
     Elements titleRow;
     titleRow.push_back(text(" "));
     titleRow.push_back(text("进程") | ftxui::bold);
     titleRow.push_back(text("  "));
-    const auto addIcon = [&titleRow](std::string_view glyph, const ftxui::Color& color, int index,
-                                     int focused) {
-        titleRow.push_back(theme::IconButton(glyph, color, focused == index));
+    const auto addIcon = [&titleRow, &hits](std::string_view glyph, const ftxui::Color& color,
+                                            int index, int focused) {
+        titleRow.push_back(hits.Bind(index, theme::IconButton(glyph, color, focused == index)));
         titleRow.push_back(text(" "));
     };
     addIcon("+", theme::kAccent, 0, focusedIcon);
@@ -209,8 +257,11 @@ Element ProcessPanel(const AppState& state) {
         titleRow.push_back(text(std::string("  ") + kToolbarLabels[focusedIcon]) |
                            ftxui::color(theme::kMuted));
     }
+    titleRow.push_back(hits.Bind(Schedule, text("[调度]") | ftxui::color(theme::kMuted)));
+    titleRow.push_back(text(" "));
+    titleRow.push_back(hits.Bind(Help, text("[帮助]") | ftxui::color(theme::kMuted)));
     titleRow.push_back(filler());
-    titleRow.push_back(SearchArea(state));
+    titleRow.push_back(SearchArea(state, hits));
 
     Elements rows;
     const auto visible = VisibleProcesses(state);
@@ -222,7 +273,9 @@ Element ProcessPanel(const AppState& state) {
         const int end = std::min(scroll + kTableRows, static_cast<int>(visible.size()));
         for (int index = scroll; index < end; ++index) {
             const ProcessInfo& process = *visible[static_cast<std::size_t>(index)];
-            rows.push_back(ProcessRow(process, process.pid == state.selectedPid, (index % 2) == 0));
+            rows.push_back(
+                hits.Bind(ProcessBase + process.pid,
+                          ProcessRow(process, process.pid == state.selectedPid, (index % 2) == 0)));
         }
     }
     rows.push_back(filler());
@@ -258,17 +311,19 @@ Element LogPanel(const AppState& state) {
 } // namespace
 
 Element ActivityMonitorView::Render(const AppState& state) const {
+    hits_.Clear();
     return hbox({
         text("  "),
         vbox({
             text(" "),
             hbox({
-                CpuPanel(state) | ftxui::flex,
+                CpuPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 36) | ftxui::flex,
                 text(" "),
-                MemoryPanel(state) | ftxui::flex,
+                MemoryPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 36) |
+                    ftxui::flex,
             }) | ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 11),
             text(" "),
-            ProcessPanel(state) | ftxui::flex,
+            ProcessPanel(state, hits_) | ftxui::flex,
             text(" "),
             LogPanel(state) | ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 12),
         }) | ftxui::flex,
@@ -276,7 +331,56 @@ Element ActivityMonitorView::Render(const AppState& state) const {
     });
 }
 
-bool ActivityMonitorView::OnEvent(AppState& state, const Event& event) {
+bool ActivityMonitorView::OnEvent(AppState& state, Event event) {
+    if (event.is_mouse()) {
+        const auto& mouse = event.mouse();
+        const auto* hit = hits_.Find(mouse.x, mouse.y);
+        if (hit == nullptr) return false;
+        if (mouse.button == ftxui::Mouse::WheelUp || mouse.button == ftxui::Mouse::WheelDown) {
+            if (hit->action < ProcessBase) return false;
+            MoveProcessSelection(state, mouse.button == ftxui::Mouse::WheelUp ? -1 : 1);
+            return true;
+        }
+        if (mouse.button != ftxui::Mouse::Left || mouse.motion != ftxui::Mouse::Pressed)
+            return false;
+        const int action = hit->action;
+        if (action >= ProcessBase) {
+            const int pid = action - ProcessBase;
+            const auto now = std::chrono::steady_clock::now();
+            const bool doubleClick =
+                lastClickedPid_ == pid && now - lastClick_ < std::chrono::milliseconds(400);
+            state.selectedPid = pid;
+            state.monitorFocus = 0;
+            state.processSearch = false;
+            lastClickedPid_ = pid;
+            lastClick_ = now;
+            if (doubleClick) {
+                OpenDetails(state);
+                lastClickedPid_ = -1;
+            }
+        } else if (action <= Step) {
+            state.monitorFocus = 1;
+            state.toolbarFocus = action;
+            state.processSearch = false;
+            ActivateToolbar(state, action);
+        } else if (action == Search) {
+            state.processSearch = true;
+        } else if (action == Sort) {
+            state.processSortDescending = !state.processSortDescending;
+            state.processScroll = 0;
+            MoveProcessSelection(state, 0);
+        } else if (action == Schedule) {
+            state.dialog = DialogState{};
+            state.dialog.kind = DialogKind::Schedule;
+            state.dialog.selection = static_cast<int>(state.policy);
+            state.draftPolicy = state.policy;
+            state.draftQuantum = state.timeQuantum;
+        } else if (action == Help) {
+            state.dialog = DialogState{};
+            state.dialog.kind = DialogKind::Help;
+        }
+        return true;
+    }
     if (state.processSearch) return HandleSearch(state, event);
     if (state.monitorFocus == 1) return HandleToolbar(state, event);
     return HandleTable(state, event);

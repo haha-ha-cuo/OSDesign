@@ -24,6 +24,17 @@ constexpr int kNameWidth = 34;
 constexpr int kTypeWidth = 12;
 constexpr int kSizeWidth = 10;
 constexpr int kLocationRows = 9;
+enum ExplorerAction {
+    NewFile,
+    NewDirectory,
+    Run,
+    Edit,
+    More,
+    Terminal,
+    RunAndView,
+    LocationBase = 1000,
+    FileBase = 2000
+};
 
 bool IsCharacter(const Event& event, char lower) {
     if (!event.is_character()) return false;
@@ -70,7 +81,7 @@ Element LocationRow(const std::string& path, int depth, bool selected) {
     return row | ftxui::bgcolor(selected ? theme::kSelection : theme::kPanel);
 }
 
-Element LocationPanel(const AppState& state) {
+Element LocationPanel(const AppState& state, theme::HitRegions& hits) {
     const auto rows = FlattenDirectories(state);
     const int count = static_cast<int>(rows.size());
     const int maxScroll = std::max(0, count - kLocationRows);
@@ -83,9 +94,10 @@ Element LocationPanel(const AppState& state) {
     } else {
         const int end = std::min(scroll + kLocationRows, count);
         for (int index = scroll; index < end; ++index) {
-            tree.push_back(LocationRow(rows[static_cast<std::size_t>(index)].first,
-                                       rows[static_cast<std::size_t>(index)].second,
-                                       index == selected));
+            tree.push_back(hits.Bind(LocationBase + index,
+                                     LocationRow(rows[static_cast<std::size_t>(index)].first,
+                                                 rows[static_cast<std::size_t>(index)].second,
+                                                 index == selected)));
         }
     }
 
@@ -148,7 +160,7 @@ std::string CurrentSelectionLabel(const AppState& state) {
     return entry == nullptr ? "未选择" : entry->name;
 }
 
-Element FileListPanel(const AppState& state) {
+Element FileListPanel(const AppState& state, theme::HitRegions& hits) {
     const auto& entries = DirectoryEntries(state, state.cwd);
     const std::string title = (state.cwd == "/" ? std::string("/") : BaseName(state.cwd)) + " / " +
                               std::to_string(entries.size()) + " 个项目";
@@ -159,13 +171,15 @@ Element FileListPanel(const AppState& state) {
         const bool selected = index == state.selectedFile;
         const bool striped = (index % 2) == 0;
         if (index == 0) {
-            rows.push_back(FileTableRow("../", "目录", "—", selected, striped));
+            rows.push_back(
+                hits.Bind(FileBase, FileTableRow("../", "目录", "—", selected, striped)));
             continue;
         }
         const FileEntry& entry = entries[static_cast<std::size_t>(index - 1)];
-        rows.push_back(FileTableRow(entry.name, entry.kind,
-                                    entry.directory ? "—" : FormatSize(entry.size), selected,
-                                    striped));
+        rows.push_back(
+            hits.Bind(FileBase + index, FileTableRow(entry.name, entry.kind,
+                                                     entry.directory ? "—" : FormatSize(entry.size),
+                                                     selected, striped)));
     }
     rows.push_back(filler());
 
@@ -176,11 +190,12 @@ Element FileListPanel(const AppState& state) {
         FileTableHeader(),
         vbox(std::move(rows)) | ftxui::flex,
         text(" " + notice) | ftxui::color(theme::kMuted),
-        hbox({text(" "), text("[ 新建文件 ]") | ftxui::color(theme::kText), text("  "),
-              text("[ 新建目录 ]") | ftxui::color(theme::kText), text("  "),
-              text("[ 运行程序 ]") | ftxui::color(theme::kText), text("  "),
-              text("[ 编辑 ]") | ftxui::color(theme::kText), text("  "),
-              text("[ 更多… ]") | ftxui::color(theme::kText)}),
+        hbox({text(" "), hits.Bind(NewFile, text("[ 新建文件 ]") | ftxui::color(theme::kText)),
+              text("  "),
+              hits.Bind(NewDirectory, text("[ 新建目录 ]") | ftxui::color(theme::kText)),
+              text("  "), hits.Bind(Run, text("[ 运行程序 ]") | ftxui::color(theme::kText)),
+              text("  "), hits.Bind(Edit, text("[ 编辑 ]") | ftxui::color(theme::kText)),
+              text("  "), hits.Bind(More, text("[ 更多… ]") | ftxui::color(theme::kText))}),
     });
     return theme::Panel(title, std::move(body));
 }
@@ -195,7 +210,7 @@ Element PreviewAttributes(std::string_view path, std::string_view size, std::str
     });
 }
 
-Element PreviewPanel(const AppState& state) {
+Element PreviewPanel(const AppState& state, theme::HitRegions& hits) {
     const FileEntry* entry = SelectedFile(state);
     const bool parent = state.selectedFile == 0;
     const FileEntry* shown = entry;
@@ -260,11 +275,13 @@ Element PreviewPanel(const AppState& state) {
     content.push_back(text(" "));
     content.push_back(PreviewAttributes(path, sizeText, blocksText, accessText));
     content.push_back(filler());
-    content.push_back(hbox({text(" "), text("[ 在终端打开此目录 ]") | ftxui::color(theme::kText)}));
+    content.push_back(hbox({text(" "), hits.Bind(Terminal, text("[ 在终端打开此目录 ]") |
+                                                               ftxui::color(theme::kText))}));
     content.push_back(text(" "));
     content.push_back(hbox({
         text(" "),
-        text("[ 运行并查看进程 → ]") | ftxui::color(program ? theme::kText : theme::kMuted),
+        hits.Bind(RunAndView, text("[ 运行并查看进程 → ]") |
+                                  ftxui::color(program ? theme::kText : theme::kMuted)),
         text(program ? "" : "  ") | ftxui::color(theme::kMuted),
     }));
     if (!program) {
@@ -278,23 +295,77 @@ Element PreviewPanel(const AppState& state) {
 } // namespace
 
 Element FileExplorerView::Render(const AppState& state) const {
+    hits_.Clear();
     return hbox({
         text("  "),
         vbox({
             text(" "),
             hbox({
-                LocationPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 26),
+                LocationPanel(state, hits_) | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 26),
                 text(" "),
-                FileListPanel(state) | ftxui::flex,
+                FileListPanel(state, hits_) | ftxui::flex,
                 text(" "),
-                PreviewPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 43),
+                PreviewPanel(state, hits_) | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 43),
             }) | ftxui::flex,
         }) | ftxui::flex,
         text("  "),
     });
 }
 
-bool FileExplorerView::OnEvent(AppState& state, const Event& event) {
+bool FileExplorerView::OnEvent(AppState& state, Event event) {
+    if (event.is_mouse()) {
+        const auto& mouse = event.mouse();
+        const auto* hit = hits_.Find(mouse.x, mouse.y);
+        if (hit == nullptr) return false;
+        const int action = hit->action;
+        if (mouse.button == ftxui::Mouse::WheelUp || mouse.button == ftxui::Mouse::WheelDown) {
+            const int delta = mouse.button == ftxui::Mouse::WheelUp ? -1 : 1;
+            if (action >= FileBase) MoveFileSelection(state, delta);
+            else if (action >= LocationBase)
+                MoveLocationSelection(state, delta);
+            else
+                return false;
+            return true;
+        }
+        if (mouse.button != ftxui::Mouse::Left || mouse.motion != ftxui::Mouse::Pressed)
+            return false;
+        if (action >= FileBase) {
+            state.selectedFile = action - FileBase;
+            state.explorerPane = 1;
+            state.explorerNotice.clear();
+            const auto* entry = SelectedFile(state);
+            const std::string path =
+                state.selectedFile == 0 ? ParentPath(state.cwd) : FullPath(state, *entry);
+            const auto now = std::chrono::steady_clock::now();
+            const bool doubleClick =
+                path == lastClickedPath_ && now - lastClick_ < std::chrono::milliseconds(400);
+            lastClickedPath_ = path;
+            lastClick_ = now;
+            if (state.selectedFile == 0 || entry->directory || doubleClick) {
+                OpenSelectedFile(state);
+                lastClickedPath_.clear();
+            }
+        } else if (action >= LocationBase) {
+            const auto locations = FlattenDirectories(state);
+            SetCwd(state, locations[static_cast<std::size_t>(action - LocationBase)].first);
+            state.explorerPane = 0;
+        } else {
+            state.explorerPane = 1;
+            switch (action) {
+                case NewFile: OpenCreateDialog(state, false); break;
+                case NewDirectory: OpenCreateDialog(state, true); break;
+                case Run:
+                case RunAndView: RunSelectedProgram(state); break;
+                case Edit: EditSelectedFile(state); break;
+                case Terminal: OpenTerminalHere(state); break;
+                case More:
+                    state.dialog = DialogState{};
+                    state.dialog.kind = DialogKind::FileActions;
+                    break;
+            }
+        }
+        return true;
+    }
     if (state.explorerPane == 0) return HandleLocations(state, event);
     return HandleFiles(state, event);
 }
@@ -393,7 +464,7 @@ bool FileExplorerView::HandleFiles(AppState& state, const Event& event) {
     }
     if (IsCharacter(event, 'm')) {
         state.dialog = DialogState{};
-        state.dialog.kind = DialogKind::Help;
+        state.dialog.kind = DialogKind::FileActions;
         return true;
     }
     if (event == Event::Escape) {

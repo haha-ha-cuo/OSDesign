@@ -29,6 +29,7 @@ enum class DialogKind {
     NewDirectory,
     EditFile,
     ConfirmDeleteFile,
+    FileActions,
 };
 
 struct ThreadInfo {
@@ -99,11 +100,14 @@ struct AppState {
     int timeQuantum = 5;
 
     std::deque<bool> cpuBusyWindow;
+    // 最近 60 tick 各自结束时的窗口占用率（0–100），用于绘制历史折线。
+    std::deque<double> cpuUsageHistory;
     std::vector<ProcessInfo> processes;
     int selectedPid = 0;
     int processScroll = 0;
     std::string processFilter;
     bool processSearch = false;
+    bool processSortDescending = false;
     int monitorFocus = 0; // 0 进程表，1 图标操作栏
     int toolbarFocus = 0;
     std::vector<LogEntry> logs;

@@ -10,6 +10,9 @@
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
+
+#include <array>
 
 namespace interface {
 
@@ -28,6 +31,7 @@ public:
 private:
     bool HandleGlobalEvent(const ftxui::Event& event);
     bool HandleDialogEvent(const ftxui::Event& event);
+    bool HandleDialogMouse(ftxui::Event event);
     void SwitchTab(int tab);
     void OpenHelp();
     void OpenSchedule();
@@ -47,12 +51,16 @@ private:
     ftxui::Element RenderScheduleDialog() const;
     ftxui::Element RenderEditorDialog() const;
     ftxui::Element RenderDeleteDialog() const;
+    ftxui::Element RenderFileActionsDialog() const;
+    ftxui::Element DialogButtons(std::string_view primary, bool cancel = true) const;
     ftxui::Element RenderTabPage() const;
 
     AppState state_;
     ActivityMonitorView monitor_;
     FileExplorerView explorer_;
     TerminalView terminal_;
+    mutable theme::HitRegions dialogHits_;
+    std::array<ftxui::Box, 3> tabBoxes_{{{0, -1, 0, -1}, {0, -1, 0, -1}, {0, -1, 0, -1}}};
     float animationAccumulator_ = 0.0F;
 };
 

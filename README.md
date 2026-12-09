@@ -50,7 +50,7 @@
 OSDesign/
 ├── CMakeLists.txt     # CMake 构建配置
 ├── README.md          # 项目说明
-├── main.cpp           # 命令行入口
+├── main.cpp           # 默认启动界面，也支持命令行演示参数
 ├── include/           # 模块头文件，与 src/ 的子目录对应
 │   └── interface/     # 活动监视器、文件资源管理器、终端的界面声明
 ├── src/
@@ -101,6 +101,12 @@ cmake --build build -j
 
 界面层当前使用独立于内核调度器的展示状态（进程、文件与终端历史），
 `--rr` 与 `--producer-consumer` 仍运行原有的内核演示路径。
+
+### 使用 CLion
+
+选择 `OSDesign` 运行配置，将程序参数留空，点击运行即可从 `main.cpp` 进入界面。
+FTXUI 使用终端显示界面，请在运行配置中启用 `Emulate terminal in the output console`
+（在输出控制台中模拟终端）。`Ctrl+Q` 退出界面。
 
 ### 常见问题
 

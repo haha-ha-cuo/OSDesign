@@ -57,7 +57,7 @@ BlockDevice（块分配、位图、FAT、缓存、调度；本实现合并在 Fi
 BLOCK_SIZE = 1024;
 BLOCK_COUNT = 64;
 INODE_COUNT = 32;
-NAME_MAX = 14;
+MAX_NAME_LENGTH = 14;
 DATA_FIRST = 7;
 ```
 

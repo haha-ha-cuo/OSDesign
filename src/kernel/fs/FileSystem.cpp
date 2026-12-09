@@ -604,11 +604,11 @@ int FileSystem::dirFind(int dirIno, std::string_view name) {
             continue;
         }
         std::uint16_t child = 0;
-        std::memcpy(&child, raw.data() + NAME_MAX, sizeof(child));
+        std::memcpy(&child, raw.data() + MAX_NAME_LENGTH, sizeof(child));
         if (child == 0) {
             continue;
         }
-        const std::string entryName(raw.data(), boundedLength(raw.data(), NAME_MAX));
+        const std::string entryName(raw.data(), boundedLength(raw.data(), MAX_NAME_LENGTH));
         if (entryName == name) {
             return child;
         }
@@ -622,7 +622,7 @@ FileSystem::Status FileSystem::dirAdd(int dirIno, const std::string& name, int c
         return Status::NotDirectory;
     }
     if (!validName(name)) {
-        return name.size() > NAME_MAX ? Status::NameTooLong : Status::InvalidName;
+        return name.size() > MAX_NAME_LENGTH ? Status::NameTooLong : Status::InvalidName;
     }
     int slot = -1;
     const int slots = dir->size / DIR_ENTRY_SIZE;
@@ -633,7 +633,7 @@ FileSystem::Status FileSystem::dirAdd(int dirIno, const std::string& name, int c
             continue;
         }
         std::uint16_t child = 0;
-        std::memcpy(&child, raw.data() + NAME_MAX, sizeof(child));
+        std::memcpy(&child, raw.data() + MAX_NAME_LENGTH, sizeof(child));
         if (child == 0) {
             slot = candidate;
             break;
@@ -643,9 +643,9 @@ FileSystem::Status FileSystem::dirAdd(int dirIno, const std::string& name, int c
         slot = slots;
     }
     std::string raw(DIR_ENTRY_SIZE, '\0');
-    std::memcpy(raw.data(), name.data(), std::min<std::size_t>(name.size(), NAME_MAX));
+    std::memcpy(raw.data(), name.data(), std::min<std::size_t>(name.size(), MAX_NAME_LENGTH));
     const std::uint16_t child = static_cast<std::uint16_t>(childIno);
-    std::memcpy(raw.data() + NAME_MAX, &child, sizeof(child));
+    std::memcpy(raw.data() + MAX_NAME_LENGTH, &child, sizeof(child));
     if (writeAt(*dir, static_cast<std::size_t>(slot) * DIR_ENTRY_SIZE, raw) != Status::Ok) {
         return Status::NoSpace;
     }
@@ -669,8 +669,8 @@ FileSystem::Status FileSystem::dirRemove(int dirIno, std::string_view name) {
             continue;
         }
         std::uint16_t childIno = 0;
-        std::memcpy(&childIno, raw.data() + NAME_MAX, sizeof(childIno));
-        const std::string entryName(raw.data(), boundedLength(raw.data(), NAME_MAX));
+        std::memcpy(&childIno, raw.data() + MAX_NAME_LENGTH, sizeof(childIno));
+        const std::string entryName(raw.data(), boundedLength(raw.data(), MAX_NAME_LENGTH));
         if (childIno == child && entryName == name) {
             std::string empty(DIR_ENTRY_SIZE, '\0');
             return writeAt(*dir, static_cast<std::size_t>(slot) * DIR_ENTRY_SIZE, empty);
@@ -693,11 +693,11 @@ FileSystem::Status FileSystem::dirEmpty(int dirIno, bool& empty) {
             continue;
         }
         std::uint16_t child = 0;
-        std::memcpy(&child, raw.data() + NAME_MAX, sizeof(child));
+        std::memcpy(&child, raw.data() + MAX_NAME_LENGTH, sizeof(child));
         if (child == 0) {
             continue;
         }
-        const std::string name(raw.data(), boundedLength(raw.data(), NAME_MAX));
+        const std::string name(raw.data(), boundedLength(raw.data(), MAX_NAME_LENGTH));
         if (name != "." && name != "..") {
             empty = false;
             break;
@@ -720,12 +720,12 @@ FileSystem::Status FileSystem::dirEntries(int dirIno, std::vector<std::pair<int,
             continue;
         }
         std::uint16_t child = 0;
-        std::memcpy(&child, raw.data() + NAME_MAX, sizeof(child));
+        std::memcpy(&child, raw.data() + MAX_NAME_LENGTH, sizeof(child));
         if (child == 0) {
             continue;
         }
         DirEntry entry;
-        entry.name.assign(raw.data(), boundedLength(raw.data(), NAME_MAX));
+        entry.name.assign(raw.data(), boundedLength(raw.data(), MAX_NAME_LENGTH));
         entry.ino = child;
         out.emplace_back(slot, std::move(entry));
     }
@@ -742,7 +742,7 @@ bool FileSystem::canAccess(const Inode& value, int pid, Access access) const {
 }
 
 bool FileSystem::validName(const std::string& name) const {
-    if (name.empty() || name.size() > NAME_MAX) {
+    if (name.empty() || name.size() > MAX_NAME_LENGTH) {
         return false;
     }
     for (char ch : name) {
@@ -818,7 +818,7 @@ FileSystem::Status FileSystem::resolveParent(const std::string& path, int pid, i
         return Status::InvalidName;
     }
     if (!validName(leaf)) {
-        return leaf.size() > NAME_MAX ? Status::NameTooLong : Status::InvalidName;
+        return leaf.size() > MAX_NAME_LENGTH ? Status::NameTooLong : Status::InvalidName;
     }
     int current = ROOT_INO;
     if (path.front() != '/') {

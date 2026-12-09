@@ -3,6 +3,7 @@
 #include "interface/Theme.h"
 
 #include <ftxui/component/app.hpp>
+#include <ftxui/screen/string.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -25,6 +26,21 @@ using ftxui::text;
 using ftxui::vbox;
 
 constexpr int kEditorRows = 10;
+enum DialogAction {
+    Confirm,
+    Cancel,
+    NameField,
+    PathField,
+    QuantumMinus,
+    QuantumPlus,
+    LocateProgram,
+    InspectProcess,
+    FileOpen,
+    FileDelete,
+    FileTerminal,
+    PolicyBase = 100,
+    EditorBase = 200
+};
 
 bool IsAltDigit(const Event& event, char digit) {
     return event.input() == std::string("\x1b") + digit;
@@ -131,7 +147,7 @@ Element AppComponent::RenderTabPage() const {
 
 Element AppComponent::OnRender() {
     Element root = vbox({
-                       theme::TabBar(state_.activeTab),
+                       theme::TabBar(state_.activeTab, tabBoxes_),
                        RenderTabPage() | ftxui::flex,
                    }) |
                    ftxui::bgcolor(theme::kBackground);
@@ -145,6 +161,23 @@ Element AppComponent::OnRender() {
 }
 
 bool AppComponent::OnEvent(Event event) {
+    if (event.is_mouse()) {
+        if (state_.dialog.kind != DialogKind::None) return HandleDialogMouse(event);
+        const auto& mouse = event.mouse();
+        if (mouse.button == ftxui::Mouse::Left && mouse.motion == ftxui::Mouse::Pressed) {
+            for (int index = 0; index < static_cast<int>(tabBoxes_.size()); ++index) {
+                if (tabBoxes_[static_cast<std::size_t>(index)].Contain(mouse.x, mouse.y)) {
+                    SwitchTab(index);
+                    return true;
+                }
+            }
+        }
+        switch (state_.activeTab) {
+            case 0: return monitor_.OnEvent(state_, event);
+            case 1: return explorer_.OnEvent(state_, event);
+            default: return false;
+        }
+    }
     if (HandleGlobalEvent(event)) return true;
     if (state_.dialog.kind != DialogKind::None) return HandleDialogEvent(event);
 
@@ -219,6 +252,52 @@ void AppComponent::CloseDialog() {
     state_.dialog = DialogState{};
 }
 
+bool AppComponent::HandleDialogMouse(Event event) {
+    const auto& mouse = event.mouse();
+    if (mouse.button != ftxui::Mouse::Left || mouse.motion != ftxui::Mouse::Pressed) return true;
+    const auto* hit = dialogHits_.Find(mouse.x, mouse.y);
+    if (hit == nullptr) return true;
+    const int action = hit->action;
+    if (action >= EditorBase) {
+        auto& dialog = state_.dialog;
+        dialog.cursorLine = action - EditorBase;
+        const auto& line = dialog.lines[static_cast<std::size_t>(dialog.cursorLine)];
+        const int target = std::max(0, mouse.x - hit->box.x_min - 5);
+        int width = 0;
+        dialog.cursorColumn = 0;
+        for (const auto& glyph : ftxui::Utf8ToGlyphs(line)) {
+            width += theme::TextWidth(glyph);
+            if (width > target) break;
+            dialog.cursorColumn += static_cast<int>(glyph.size());
+        }
+    } else if (action >= PolicyBase) {
+        state_.dialog.selection = action - PolicyBase;
+        state_.draftPolicy = PolicyFromIndex(state_.dialog.selection);
+    } else if (action == Confirm) {
+        HandleDialogEvent(state_.dialog.kind == DialogKind::EditFile ? Event::CtrlS
+                                                                     : Event::Return);
+    } else if (action == Cancel) {
+        CloseDialog();
+    } else if (action == NameField || action == PathField) {
+        state_.dialog.field = action == NameField ? 0 : 1;
+    } else if (action == QuantumMinus || action == QuantumPlus) {
+        HandleDialogEvent(action == QuantumMinus ? Event::ArrowLeft : Event::ArrowRight);
+    } else if (action == LocateProgram || action == InspectProcess) {
+        state_.selectedPid = state_.dialog.pid;
+        state_.monitorFocus = 0;
+        state_.processSearch = false;
+        CloseDialog();
+        monitor_.OnEvent(state_, Event::Character(action == LocateProgram ? 'f' : 't'));
+    } else {
+        CloseDialog();
+        state_.explorerPane = 1;
+        if (action == FileOpen) explorer_.OnEvent(state_, Event::Return);
+        if (action == FileDelete) explorer_.OnEvent(state_, Event::Delete);
+        if (action == FileTerminal) explorer_.OnEvent(state_, Event::Character('t'));
+    }
+    return true;
+}
+
 bool AppComponent::HandleDialogEvent(const Event& event) {
     if (event == Event::Escape) {
         CloseDialog();
@@ -226,6 +305,14 @@ bool AppComponent::HandleDialogEvent(const Event& event) {
     }
 
     switch (state_.dialog.kind) {
+        case DialogKind::FileActions:
+            if (event == Event::Return || event == Event::Delete ||
+                event == Event::Character('t')) {
+                CloseDialog();
+                state_.explorerPane = 1;
+                explorer_.OnEvent(state_, event);
+            }
+            return true;
         case DialogKind::Help:
         case DialogKind::ProcessDetails:
             if (event == Event::Return) CloseDialog();
@@ -523,7 +610,21 @@ void AppComponent::SaveEditor() {
     CloseDialog();
 }
 
+Element AppComponent::DialogButtons(std::string_view primary, bool cancel) const {
+    Elements buttons;
+    buttons.push_back(text(" "));
+    buttons.push_back(dialogHits_.Bind(Confirm, text("[ " + std::string(primary) + " ]") |
+                                                    ftxui::color(theme::kText) |
+                                                    ftxui::bgcolor(theme::kControl)));
+    if (cancel) {
+        buttons.push_back(text("  "));
+        buttons.push_back(dialogHits_.Bind(Cancel, text("[ 取消 ]") | ftxui::color(theme::kMuted)));
+    }
+    return hbox(std::move(buttons));
+}
+
 Element AppComponent::RenderDialog() const {
+    dialogHits_.Clear();
     switch (state_.dialog.kind) {
         case DialogKind::Help: return DialogOverlay(RenderHelpDialog());
         case DialogKind::ProcessDetails: return DialogOverlay(RenderProcessDetailsDialog());
@@ -534,6 +635,7 @@ Element AppComponent::RenderDialog() const {
         case DialogKind::Schedule: return DialogOverlay(RenderScheduleDialog());
         case DialogKind::EditFile: return DialogOverlay(RenderEditorDialog());
         case DialogKind::ConfirmDeleteFile: return DialogOverlay(RenderDeleteDialog());
+        case DialogKind::FileActions: return DialogOverlay(RenderFileActionsDialog());
         case DialogKind::None: break;
     }
     return text("");
@@ -551,7 +653,7 @@ Element AppComponent::RenderHelpDialog() const {
     body.push_back(text(" "));
     section("活动监视器");
     body.push_back(theme::KeyHint("↑/↓", "选择进程；Tab 进入图标操作栏"));
-    body.push_back(theme::KeyHint("Enter", "打开进程详情"));
+    body.push_back(theme::KeyHint("Enter / 双击", "打开进程详情；单击选择进程"));
     body.push_back(theme::KeyHint("n / s / w", "新建 / 挂起 / 唤醒进程"));
     body.push_back(theme::KeyHint("x", "结束进程（需确认）"));
     body.push_back(theme::KeyHint("r / .", "运行或暂停模拟 / 单步推进"));
@@ -571,7 +673,7 @@ Element AppComponent::RenderHelpDialog() const {
     body.push_back(theme::KeyHint("Enter", "执行命令；↑/↓ 历史；Tab 补全"));
     body.push_back(theme::KeyHint("help", "查看可用命令与示例"));
     body.push_back(text(" "));
-    body.push_back(DialogHint("Enter / Esc 关闭"));
+    body.push_back(DialogButtons("关闭", false));
     return DialogFrame("帮助", vbox(std::move(body)), 78);
 }
 
@@ -605,7 +707,14 @@ Element AppComponent::RenderProcessDetailsDialog() const {
     }
     if (process->threads.empty()) body.push_back(text("  无线程") | ftxui::color(theme::kMuted));
     body.push_back(text(" "));
-    body.push_back(DialogHint("Enter / Esc 关闭"));
+    body.push_back(hbox({
+        text(" "),
+        dialogHits_.Bind(LocateProgram, text("[ 定位程序 ]")),
+        text("  "),
+        dialogHits_.Bind(InspectProcess, text("[ 终端检查 ]")),
+        text("  "),
+        DialogButtons("关闭", false),
+    }));
     return DialogFrame("进程详情 / " + process->name, vbox(std::move(body)), 62);
 }
 
@@ -627,19 +736,22 @@ Element AppComponent::RenderKillDialog() const {
                        ftxui::color(theme::kMuted));
     }
     body.push_back(text(" "));
-    body.push_back(DialogHint("Enter 确认结束   Esc 取消"));
+    body.push_back(DialogButtons("确认结束"));
     return DialogFrame("结束进程", vbox(std::move(body)), 62);
 }
 
 Element AppComponent::RenderCreateProcessDialog() const {
     Elements body;
     body.push_back(text(" "));
-    body.push_back(InputRow("名称", state_.dialog.input, state_.dialog.field == 0, "新进程名"));
+    body.push_back(dialogHits_.Bind(
+        NameField, InputRow("名称", state_.dialog.input, state_.dialog.field == 0, "新进程名")));
     body.push_back(text(" "));
     body.push_back(
-        InputRow("程序路径", state_.dialog.input2, state_.dialog.field == 1, "/examples/..."));
+        dialogHits_.Bind(PathField, InputRow("程序路径", state_.dialog.input2,
+                                             state_.dialog.field == 1, "/examples/...")));
     body.push_back(text(" "));
     body.push_back(ErrorLine(state_.dialog));
+    body.push_back(DialogButtons("创建"));
     body.push_back(DialogHint("Tab 切换字段   Enter 创建   Esc 取消"));
     return DialogFrame("新建进程", vbox(std::move(body)), 64);
 }
@@ -651,10 +763,11 @@ Element AppComponent::RenderCreateFileDialog() const {
     body.push_back(text(" 在 " + state_.dialog.path + " 中新建" + (directory ? "目录" : "文件")) |
                    ftxui::color(theme::kMuted));
     body.push_back(text(" "));
-    body.push_back(InputRow("名称", state_.dialog.input, true, "名称最多 14 个字符"));
+    body.push_back(dialogHits_.Bind(
+        NameField, InputRow("名称", state_.dialog.input, true, "名称最多 14 个字符")));
     body.push_back(text(" "));
     body.push_back(ErrorLine(state_.dialog));
-    body.push_back(DialogHint("Enter 创建   Esc 取消"));
+    body.push_back(DialogButtons("创建"));
     return DialogFrame(directory ? "新建目录" : "新建文件", vbox(std::move(body)), 62);
 }
 
@@ -665,21 +778,26 @@ Element AppComponent::RenderScheduleDialog() const {
         const SchedulePolicy policy = PolicyFromIndex(index);
         const bool selected = index == state_.dialog.selection;
         const std::string marker = selected ? " ● " : " ○ ";
-        body.push_back(hbox({
-            text(marker) | ftxui::color(selected ? theme::kText : theme::kMuted),
-            text(theme::FitText(SchedulePolicyName(policy), 8)) |
-                ftxui::color(selected ? theme::kText : theme::kMuted),
-            text(SchedulePolicyDetail(policy)) |
-                ftxui::color(selected ? theme::kText : theme::kMuted),
-        }));
+        body.push_back(dialogHits_.Bind(
+            PolicyBase + index,
+            hbox({
+                text(marker) | ftxui::color(selected ? theme::kText : theme::kMuted),
+                text(theme::FitText(SchedulePolicyName(policy), 8)) |
+                    ftxui::color(selected ? theme::kText : theme::kMuted),
+                text(SchedulePolicyDetail(policy)) |
+                    ftxui::color(selected ? theme::kText : theme::kMuted),
+            })));
     }
     body.push_back(text(" "));
     body.push_back(hbox({
         text(" 时间片  ") | ftxui::color(theme::kMuted),
-        text(std::to_string(state_.draftQuantum)) | ftxui::bold,
+        dialogHits_.Bind(QuantumMinus, text("[ − ]")),
+        text(" " + std::to_string(state_.draftQuantum) + " ") | ftxui::bold,
+        dialogHits_.Bind(QuantumPlus, text("[ + ]")),
         text("  tick（仅 RR 使用）") | ftxui::color(theme::kMuted),
     }));
     body.push_back(text(" "));
+    body.push_back(DialogButtons("应用并重置"));
     body.push_back(DialogHint("↑/↓ 选择策略   ←/→ 调整时间片   Enter 应用并重置实验"));
     return DialogFrame("调度设置", vbox(std::move(body)), 66);
 }
@@ -698,17 +816,23 @@ Element AppComponent::RenderEditorDialog() const {
                                       : emptyLine;
         if (index == dialog.cursorLine) {
             const int column = std::clamp(dialog.cursorColumn, 0, static_cast<int>(line.size()));
-            rows.push_back(hbox({
-                text(" " + PadNumber(index + 1, 2) + "  ") | ftxui::color(theme::kMuted),
-                text(line.substr(0, static_cast<std::size_t>(column))) | ftxui::color(theme::kText),
-                text(" ") | ftxui::inverted,
-                text(line.substr(static_cast<std::size_t>(column))) | ftxui::color(theme::kText),
-            }));
+            rows.push_back(dialogHits_.Bind(
+                EditorBase + index,
+                hbox({
+                    text(" " + PadNumber(index + 1, 2) + "  ") | ftxui::color(theme::kMuted),
+                    text(line.substr(0, static_cast<std::size_t>(column))) |
+                        ftxui::color(theme::kText),
+                    text(" ") | ftxui::inverted,
+                    text(line.substr(static_cast<std::size_t>(column))) |
+                        ftxui::color(theme::kText),
+                })));
         } else {
-            rows.push_back(hbox({
-                text(" " + PadNumber(index + 1, 2) + "  ") | ftxui::color(theme::kMuted),
-                text(line) | ftxui::color(theme::kText),
-            }));
+            rows.push_back(dialogHits_.Bind(
+                EditorBase + index,
+                hbox({
+                    text(" " + PadNumber(index + 1, 2) + "  ") | ftxui::color(theme::kMuted),
+                    text(line) | ftxui::color(theme::kText),
+                })));
         }
     }
     while (static_cast<int>(rows.size()) < kEditorRows)
@@ -719,6 +843,7 @@ Element AppComponent::RenderEditorDialog() const {
     body.push_back(vbox(std::move(rows)));
     body.push_back(text(" "));
     body.push_back(ErrorLine(dialog));
+    body.push_back(DialogButtons("保存"));
     body.push_back(DialogHint("Ctrl+S 保存并关闭   Esc 取消   Enter 换行"));
     return DialogFrame("编辑 " + dialog.path, vbox(std::move(body)), 82);
 }
@@ -735,13 +860,29 @@ Element AppComponent::RenderDeleteDialog() const {
     body.push_back(text(" 目录必须为空才能删除。") | ftxui::color(theme::kMuted));
     body.push_back(text(" "));
     body.push_back(ErrorLine(state_.dialog));
-    body.push_back(DialogHint("Enter 删除   Esc 取消"));
+    body.push_back(DialogButtons("删除"));
     return DialogFrame("删除项目", vbox(std::move(body)), 62);
+}
+
+Element AppComponent::RenderFileActionsDialog() const {
+    return DialogFrame(
+        "文件操作",
+        vbox({
+            text(" "),
+            dialogHits_.Bind(FileOpen, text(" [ 打开选中项目 ]")),
+            text(" "),
+            dialogHits_.Bind(FileDelete, text(" [ 删除选中项目 ]") | ftxui::color(theme::kRed)),
+            text(" "),
+            dialogHits_.Bind(FileTerminal, text(" [ 在终端打开此目录 ]")),
+            text(" "),
+            dialogHits_.Bind(Cancel, text(" [ 关闭 ]")),
+        }),
+        42);
 }
 
 int RunApplication() {
     auto app = ftxui::App::Fullscreen();
-    app.TrackMouse(false);
+    app.TrackMouse(true);
     app.Loop(std::make_shared<AppComponent>());
     return 0;
 }
