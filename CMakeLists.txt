@@ -34,8 +34,19 @@ add_library(osdesign_modules STATIC
 )
 target_include_directories(osdesign_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
+add_library(osdesign_interface STATIC
+        src/interface/ActivityMonitorView.cpp
+        src/interface/App.cpp
+        src/interface/FileExplorerView.cpp
+        src/interface/Model.cpp
+        src/interface/TerminalView.cpp
+        src/interface/Theme.cpp
+)
+target_include_directories(osdesign_interface PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(osdesign_interface PUBLIC ftxui::ftxui)
+
 add_executable(OSDesign main.cpp src/scenarios/Demo.cpp ${OSDESIGN_SOURCES})
-target_link_libraries(OSDesign PRIVATE osdesign_modules ftxui::ftxui)
+target_link_libraries(OSDesign PRIVATE osdesign_modules osdesign_interface ftxui::ftxui)
 
 target_include_directories(OSDesign PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -59,6 +70,10 @@ if(BUILD_TESTING)
     add_executable(FTXUITests tests/FTXUITests.cpp)
     target_link_libraries(FTXUITests PRIVATE ftxui::ftxui)
     add_test(NAME FTXUITests COMMAND FTXUITests)
+
+    add_executable(InterfaceTests tests/InterfaceTests.cpp)
+    target_link_libraries(InterfaceTests PRIVATE osdesign_interface)
+    add_test(NAME InterfaceTests COMMAND InterfaceTests)
 
     add_test(NAME RRIntegration
             COMMAND ${CMAKE_COMMAND}

@@ -1,0 +1,386 @@
+#include "interface/TerminalView.h"
+
+#include "interface/Theme.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace interface {
+namespace {
+
+using ftxui::Element;
+using ftxui::Elements;
+using ftxui::Event;
+using ftxui::filler;
+using ftxui::hbox;
+using ftxui::text;
+using ftxui::vbox;
+
+constexpr int kVisibleLines = 32;
+constexpr int kMaxTerminalLines = 2000;
+
+const char* const kCommands[] = {"help", "ps",   "inspect", "run",   "ls",   "cd",
+                                 "pwd",  "tick", "status",  "clear", "echo", "whoami"};
+
+std::string RemoveLastGlyph(std::string value) {
+    if (value.empty()) return value;
+    while (value.size() > 1 && (static_cast<unsigned char>(value.back()) & 0xC0) == 0x80) {
+        value.pop_back();
+    }
+    value.pop_back();
+    return value;
+}
+
+std::string Trim(std::string_view text) {
+    std::size_t begin = 0;
+    std::size_t end = text.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
+        ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])))
+        --end;
+    return std::string(text.substr(begin, end - begin));
+}
+
+std::vector<std::string> SplitWords(std::string_view line) {
+    std::vector<std::string> words;
+    std::istringstream stream{std::string(line)};
+    std::string word;
+    while (stream >> word)
+        words.push_back(word);
+    return words;
+}
+
+std::string RestAfterFirstWord(std::string_view line) {
+    std::size_t index = 0;
+    while (index < line.size() && !std::isspace(static_cast<unsigned char>(line[index])))
+        ++index;
+    while (index < line.size() && std::isspace(static_cast<unsigned char>(line[index])))
+        ++index;
+    return std::string(line.substr(index));
+}
+
+std::string ProgramName(const std::string& fileName) {
+    const std::size_t dot = fileName.rfind('.');
+    if (dot == std::string::npos || dot == 0) return fileName;
+    return fileName.substr(0, dot);
+}
+
+std::string ProcessLine(const ProcessInfo& process) {
+    return theme::FitText(std::to_string(process.pid), 6) + theme::FitText(process.name, 16) +
+           theme::FitText(process.state, 8) +
+           theme::FitText(PercentText(ProcessCpuPercent(process), 1), 8) +
+           theme::FitText(std::to_string(process.cpuTime), 8) +
+           theme::FitText(std::to_string(process.memoryKiB), 7) +
+           theme::FitText(PadNumber(process.pc, 2), 5) + process.path;
+}
+
+void PrintProcessDetails(AppState& state, const ProcessInfo& process) {
+    AppendTerminal(state, "PID=" + std::to_string(process.pid) + "  " + process.name);
+    AppendTerminal(state, "状态=" + process.state + "  PPID=" + std::to_string(process.ppid) +
+                              "  优先级=" + std::to_string(process.priority));
+    AppendTerminal(state, "CPU 累计=" + std::to_string(process.cpuTime) +
+                              " tick  窗口占用=" + PercentText(ProcessCpuPercent(process), 1));
+    AppendTerminal(state, "内存=" + std::to_string(process.memoryKiB) +
+                              " KiB  PC=" + PadNumber(process.pc, 2));
+    AppendTerminal(state, "程序=" + process.path);
+    AppendTerminal(state, "等待原因=" + process.waitReason);
+    AppendTerminal(state, "线程=" + std::to_string(process.threads.size()));
+    for (const ThreadInfo& thread : process.threads) {
+        AppendTerminal(state, "  TID=" + std::to_string(thread.tid) + "  " + thread.state +
+                                  "  PC=" + PadNumber(thread.pc, 2) +
+                                  "  CPU=" + std::to_string(thread.cpuTime));
+    }
+}
+
+void PrintHelp(AppState& state) {
+    AppendTerminal(state, "可用命令：");
+    AppendTerminal(state, "  help              显示本帮助");
+    AppendTerminal(state, "  ps                列出进程");
+    AppendTerminal(state, "  inspect <PID>     查看进程详情");
+    AppendTerminal(state, "  run <程序文件>     创建并运行程序");
+    AppendTerminal(state, "  ls [目录]          列出目录");
+    AppendTerminal(state, "  cd <目录>          切换当前目录");
+    AppendTerminal(state, "  pwd               显示当前目录");
+    AppendTerminal(state, "  tick [n]          推进 n 个 tick");
+    AppendTerminal(state, "  status            显示系统状态");
+    AppendTerminal(state, "  clear             清空终端");
+    AppendTerminal(state, "示例：run producer.txt、inspect 102");
+}
+
+void ListDirectory(AppState& state, std::string_view argument) {
+    const std::string target =
+        argument.empty() ? state.terminalPwd : NormalizePath(state.terminalPwd, argument);
+    if (state.directories.find(target) == state.directories.end()) {
+        AppendTerminal(state, "ls: 目录不存在：" + target, true);
+        return;
+    }
+    AppendTerminal(state, target + " :");
+    for (const FileEntry& entry : DirectoryEntries(state, target)) {
+        const std::string name = entry.directory ? entry.name + "/" : entry.name;
+        AppendTerminal(state, "  " + theme::FitText(name, 22) + theme::FitText(entry.kind, 8) +
+                                  (entry.directory ? "—" : FormatSize(entry.size)));
+    }
+}
+
+void ChangeDirectory(AppState& state, std::string_view argument) {
+    const std::string target =
+        argument.empty() ? "/home/student" : NormalizePath(state.terminalPwd, argument);
+    if (state.directories.find(target) == state.directories.end()) {
+        AppendTerminal(state, "cd: 目录不存在：" + target, true);
+        return;
+    }
+    state.terminalPwd = target;
+}
+
+void RunProgram(AppState& state, std::string_view argument) {
+    if (argument.empty()) {
+        AppendTerminal(state, "run: 缺少程序文件名", true);
+        return;
+    }
+    const std::string path = NormalizePath(state.terminalPwd, argument);
+    const FileEntry* entry = FindFile(state, path);
+    if (entry == nullptr) {
+        AppendTerminal(state, "run: 文件不存在：" + path, true);
+        return;
+    }
+    if (entry->directory || entry->kind != "程序") {
+        AppendTerminal(state, "run: 仅程序文件可运行", true);
+        return;
+    }
+    const int pid = static_cast<int>(state.processes.size()) + 1;
+    AddProcess(state, ProgramName(entry->name), path);
+    const ProcessInfo* process = SelectedProcess(state);
+    (void)pid;
+    AppendTerminal(state, "[t=" + std::to_string(state.tick) +
+                              " PID=" + std::to_string(process == nullptr ? 0 : process->pid) +
+                              "] 已创建进程 " + (process == nullptr ? "" : process->name));
+}
+
+void PrintStatus(AppState& state) {
+    int ready = 0;
+    int blocked = 0;
+    int suspended = 0;
+    for (const ProcessInfo& process : state.processes) {
+        if (process.state == "就绪") ++ready;
+        if (process.state == "等待") ++blocked;
+        if (process.state == "挂起") ++suspended;
+    }
+    AppendTerminal(state, "t=" + std::to_string(state.tick) +
+                              (state.running ? "  模拟运行中" : "  模拟已暂停"));
+    AppendTerminal(state, "CPU=" + PercentText(CpuPercent(state), 0) +
+                              "  内存=" + PercentText(MemoryPercent(state), 1));
+    AppendTerminal(state, "进程=" + std::to_string(state.processes.size()) + "  就绪=" +
+                              std::to_string(ready) + "  等待=" + std::to_string(blocked) +
+                              "  挂起=" + std::to_string(suspended));
+    AppendTerminal(state, std::string("调度=") + SchedulePolicyName(state.policy) +
+                              "  时间片=" + std::to_string(state.timeQuantum));
+}
+
+} // namespace
+
+std::string TerminalPrompt(const AppState& state) {
+    const std::string& pwd = state.terminalPwd;
+    return "student@os " + (pwd == "/home/student" ? std::string("~") : pwd) + " % ";
+}
+
+void AppendTerminal(AppState& state, std::string textValue, bool error) {
+    TerminalLine line;
+    line.text = std::move(textValue);
+    line.error = error;
+    state.terminalLines.push_back(std::move(line));
+    if (static_cast<int>(state.terminalLines.size()) > kMaxTerminalLines) {
+        state.terminalLines.erase(state.terminalLines.begin(),
+                                  state.terminalLines.begin() +
+                                      (state.terminalLines.size() - kMaxTerminalLines));
+    }
+}
+
+void ExecuteTerminalCommand(AppState& state, std::string_view command) {
+    const std::string line = Trim(command);
+    AppendTerminal(state, TerminalPrompt(state) + line);
+    if (!line.empty()) {
+        if (state.terminalHistory.empty() || state.terminalHistory.back() != line) {
+            state.terminalHistory.push_back(line);
+        }
+        state.terminalHistoryIndex = -1;
+        state.terminalDraft.clear();
+    }
+    if (line.empty()) return;
+
+    const std::vector<std::string> words = SplitWords(line);
+    const std::string& name = words.front();
+    const std::string argument = words.size() > 1 ? words[1] : "";
+
+    if (name == "help") {
+        PrintHelp(state);
+    } else if (name == "clear") {
+        state.terminalLines.clear();
+    } else if (name == "ps") {
+        AppendTerminal(state, theme::FitText("PID", 6) + theme::FitText("名称", 16) +
+                                  theme::FitText("状态", 8) + theme::FitText("CPU%", 8) +
+                                  theme::FitText("CPU(t)", 8) + theme::FitText("内存", 7) +
+                                  theme::FitText("PC", 5) + "路径");
+        for (const ProcessInfo& process : state.processes) {
+            AppendTerminal(state, ProcessLine(process));
+        }
+    } else if (name == "inspect") {
+        if (argument.empty()) {
+            AppendTerminal(state, "inspect: 缺少 PID", true);
+        } else {
+            const ProcessInfo* process = nullptr;
+            try {
+                process = FindProcess(state, std::stoi(argument));
+            } catch (const std::exception&) {
+                process = nullptr;
+            }
+            if (process == nullptr) {
+                AppendTerminal(state, "inspect: 进程不存在：" + argument, true);
+            } else {
+                PrintProcessDetails(state, *process);
+            }
+        }
+    } else if (name == "run") {
+        RunProgram(state, argument);
+    } else if (name == "ls") {
+        ListDirectory(state, argument);
+    } else if (name == "cd") {
+        ChangeDirectory(state, argument);
+    } else if (name == "pwd") {
+        AppendTerminal(state, state.terminalPwd);
+    } else if (name == "tick") {
+        int count = 1;
+        if (!argument.empty()) {
+            try {
+                count = std::stoi(argument);
+            } catch (const std::exception&) {
+                count = 1;
+            }
+        }
+        count = std::clamp(count, 1, 100);
+        for (int index = 0; index < count; ++index)
+            AdvanceTick(state);
+        AppendTerminal(state, "[t=" + std::to_string(state.tick) + "] 已推进 " +
+                                  std::to_string(count) + " 个 tick");
+    } else if (name == "status") {
+        PrintStatus(state);
+    } else if (name == "echo") {
+        AppendTerminal(state, RestAfterFirstWord(line));
+    } else if (name == "whoami") {
+        AppendTerminal(state, "student");
+    } else {
+        AppendTerminal(state, "command not found: " + name + "；输入 help 查看可用命令", true);
+    }
+}
+
+void PrintProcessInspection(AppState& state, int pid) {
+    const ProcessInfo* process = FindProcess(state, pid);
+    if (process == nullptr) {
+        AppendTerminal(state, "inspect: 进程不存在：" + std::to_string(pid), true);
+        return;
+    }
+    AppendTerminal(state, TerminalPrompt(state) + "inspect " + std::to_string(pid));
+    PrintProcessDetails(state, *process);
+    state.activeTab = 2;
+}
+
+Element TerminalView::Render(const AppState& state) const {
+    Elements lines;
+    const int begin = std::max(0, static_cast<int>(state.terminalLines.size()) - kVisibleLines);
+    for (int index = begin; index < static_cast<int>(state.terminalLines.size()); ++index) {
+        const TerminalLine& line = state.terminalLines[static_cast<std::size_t>(index)];
+        lines.push_back(text(line.text) | ftxui::color(line.error ? theme::kMuted : theme::kText));
+    }
+
+    Element input = hbox({
+        text(TerminalPrompt(state)) | ftxui::color(theme::kText),
+        text(state.terminalInput) | ftxui::color(theme::kText),
+        text(" ") | ftxui::inverted,
+    });
+
+    return hbox({
+        text("  "),
+        vbox({
+            text(" "),
+            vbox(std::move(lines)),
+            std::move(input),
+            filler(),
+        }) | ftxui::flex,
+        text("  "),
+    });
+}
+
+bool TerminalView::OnEvent(AppState& state, const Event& event) {
+    if (event == Event::Return) {
+        const std::string command = state.terminalInput;
+        state.terminalInput.clear();
+        state.terminalHistoryIndex = -1;
+        ExecuteTerminalCommand(state, command);
+        return true;
+    }
+    if (event == Event::Backspace) {
+        state.terminalInput = RemoveLastGlyph(state.terminalInput);
+        return true;
+    }
+    if (event == Event::ArrowUp) {
+        if (state.terminalHistory.empty()) return true;
+        if (state.terminalHistoryIndex < 0) {
+            state.terminalDraft = state.terminalInput;
+            state.terminalHistoryIndex = static_cast<int>(state.terminalHistory.size()) - 1;
+        } else if (state.terminalHistoryIndex > 0) {
+            --state.terminalHistoryIndex;
+        }
+        state.terminalInput =
+            state.terminalHistory[static_cast<std::size_t>(state.terminalHistoryIndex)];
+        return true;
+    }
+    if (event == Event::ArrowDown) {
+        if (state.terminalHistoryIndex < 0) return true;
+        ++state.terminalHistoryIndex;
+        if (state.terminalHistoryIndex >= static_cast<int>(state.terminalHistory.size())) {
+            state.terminalHistoryIndex = -1;
+            state.terminalInput = state.terminalDraft;
+        } else {
+            state.terminalInput =
+                state.terminalHistory[static_cast<std::size_t>(state.terminalHistoryIndex)];
+        }
+        return true;
+    }
+    if (event == Event::Tab) {
+        if (state.terminalInput.find(' ') != std::string::npos) return true;
+        std::vector<std::string> matches;
+        for (const char* command : kCommands) {
+            if (std::string(command).rfind(state.terminalInput, 0) == 0)
+                matches.emplace_back(command);
+        }
+        if (matches.size() == 1) {
+            state.terminalInput = matches.front() + " ";
+        } else if (matches.size() > 1) {
+            std::string joined;
+            for (const std::string& match : matches) {
+                if (!joined.empty()) joined += "  ";
+                joined += match;
+            }
+            AppendTerminal(state, joined);
+        }
+        return true;
+    }
+    if (event == Event::CtrlL) {
+        state.terminalLines.clear();
+        return true;
+    }
+    if (event == Event::Escape) {
+        state.terminalInput.clear();
+        return true;
+    }
+    if (event.is_character()) {
+        state.terminalInput += event.character();
+        return true;
+    }
+    return false;
+}
+
+} // namespace interface

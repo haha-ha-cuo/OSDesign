@@ -1,0 +1,56 @@
+#ifndef OSDESIGN_INTERFACE_THEME_H
+#define OSDESIGN_INTERFACE_THEME_H
+
+#include <ftxui/dom/elements.hpp>
+
+#include <string>
+#include <string_view>
+
+namespace interface::theme {
+
+extern const ftxui::Color kBackground;
+extern const ftxui::Color kPanel;
+extern const ftxui::Color kBorder;
+extern const ftxui::Color kText;
+extern const ftxui::Color kMuted;
+extern const ftxui::Color kAccent;
+extern const ftxui::Color kRed;
+extern const ftxui::Color kSelection;
+extern const ftxui::Color kHeader;
+extern const ftxui::Color kStripe;
+extern const ftxui::Color kControl;
+extern const ftxui::Color kGrid;
+
+int TextWidth(std::string_view text);
+
+// 按终端显示宽度截断并补空格，供表格列对齐使用。
+std::string FitText(std::string_view text, int width);
+
+// 表格单元：左侧留一格内边距，再按宽度对齐。
+ftxui::Element Cell(std::string_view text, int width);
+
+// 统一的面板：标题行、分隔线、内容与细边框。
+ftxui::Element Panel(std::string_view title, ftxui::Element body);
+
+// 顶部应用切换标签栏，高度固定为 4 行。
+ftxui::Element TabBar(int activeTab);
+
+// 图标按钮的视觉效果，聚焦时使用更亮的背景。
+ftxui::Element IconButton(std::string_view glyph, const ftxui::Color& glyphColor, bool focused);
+
+// 磁盘摘要使用的固定段数占用条。
+ftxui::Element SegmentedBar(double ratio, int segments);
+
+// 内存面板使用可伸缩的分段条，避免固定段数把左右两个摘要面板挤成不等宽。
+ftxui::Element FlexibleBar(double ratio);
+
+// 用整块字符铺满可用区域，作为对话框的不透明背景。
+ftxui::Element SolidBackground(const ftxui::Color& color);
+
+ftxui::Element DimText(std::string text);
+ftxui::Element KeyHint(std::string_view key, std::string_view description);
+ftxui::Element LabelValue(std::string_view label, std::string_view value, int labelWidth);
+
+} // namespace interface::theme
+
+#endif // OSDESIGN_INTERFACE_THEME_H

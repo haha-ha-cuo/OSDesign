@@ -1,8 +1,13 @@
+#include "interface/App.h"
 #include "scenarios/Demo.h"
 
 #include <string_view>
 
 int main(int argc, char* argv[]) {
-    const bool producerConsumer = argc == 2 && std::string_view(argv[1]) == "--producer-consumer";
-    return scenarios::runDemo(producerConsumer);
+    if (argc == 2) {
+        const std::string_view argument = argv[1];
+        if (argument == "--rr" || argument == "--demo") return scenarios::runDemo(false);
+        if (argument == "--producer-consumer") return scenarios::runDemo(true);
+    }
+    return interface::RunApplication();
 }

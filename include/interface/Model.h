@@ -1,0 +1,191 @@
+#ifndef OSDESIGN_INTERFACE_MODEL_H
+#define OSDESIGN_INTERFACE_MODEL_H
+
+#include <deque>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace interface {
+
+// CPU 采样窗口长度，与设计稿的最近 60 个模拟 tick 一致。
+inline constexpr int kCpuWindow = 60;
+
+enum class SchedulePolicy { Fcfs, Sjf, Rr, Priority };
+
+const char* SchedulePolicyName(SchedulePolicy policy);
+const char* SchedulePolicyDetail(SchedulePolicy policy);
+
+enum class DialogKind {
+    None,
+    Help,
+    ProcessDetails,
+    KillProcess,
+    CreateProcess,
+    Schedule,
+    NewFile,
+    NewDirectory,
+    EditFile,
+    ConfirmDeleteFile,
+};
+
+struct ThreadInfo {
+    int tid = 0;
+    std::string state;
+    int pc = 0;
+    int cpuTime = 0;
+};
+
+struct ProcessInfo {
+    int pid = 0;
+    int ppid = 0;
+    std::string name;
+    std::string state; // 运行、就绪、等待、挂起
+    int cpuTime = 0;
+    int memoryKiB = 0;
+    int pc = 0;
+    std::string path;
+    std::string waitReason;
+    int priority = 0;
+    // 每个元素表示一个 tick 是否占用 CPU，长度上限为 kCpuWindow。
+    std::deque<bool> cpuWindow;
+    std::vector<ThreadInfo> threads;
+};
+
+struct LogEntry {
+    int tick = 0;
+    std::string process;
+    std::string message;
+};
+
+struct FileEntry {
+    std::string name;
+    bool directory = false;
+    std::string kind; // 目录、程序、文本
+    int size = 0;
+    std::string content;
+    std::string allocation; // 连续、链接、索引
+    std::string blocks; // 展示用块号，例如 "[8, 9]"
+    std::string access; // 读写、只读
+    int diskBlocks = 0;
+};
+
+struct TerminalLine {
+    std::string text;
+    bool error = false;
+};
+
+struct DialogState {
+    DialogKind kind = DialogKind::None;
+    std::string error;
+    std::string input;
+    std::string input2;
+    int field = 0;
+    int selection = 0;
+    int pid = 0;
+    std::string path;
+    std::vector<std::string> lines;
+    int cursorLine = 0;
+    int cursorColumn = 0;
+};
+
+struct AppState {
+    int activeTab = 0; // 0 活动监视器，1 文件资源管理器，2 终端
+    bool running = true;
+    int tick = 0;
+    SchedulePolicy policy = SchedulePolicy::Rr;
+    int timeQuantum = 5;
+
+    std::deque<bool> cpuBusyWindow;
+    std::vector<ProcessInfo> processes;
+    int selectedPid = 0;
+    int processScroll = 0;
+    std::string processFilter;
+    bool processSearch = false;
+    int monitorFocus = 0; // 0 进程表，1 图标操作栏
+    int toolbarFocus = 0;
+    std::vector<LogEntry> logs;
+
+    int memoryUsedUnits = 10;
+    int memoryTotalUnits = 16;
+
+    std::map<std::string, std::vector<FileEntry>> directories;
+    std::string cwd = "/examples";
+    int selectedLocation = 0;
+    int selectedFile = 2;
+    int explorerPane = 1; // 0 位置，1 文件列表
+    std::string explorerNotice;
+
+    int diskUsedBlocks = 24;
+    static constexpr int diskTotalBlocks = 64;
+    static constexpr int diskBlockSize = 128;
+
+    std::vector<TerminalLine> terminalLines;
+    std::string terminalInput;
+    std::string terminalPwd = "/home/student";
+    std::vector<std::string> terminalHistory;
+    int terminalHistoryIndex = -1;
+    std::string terminalDraft;
+
+    DialogState dialog;
+    SchedulePolicy draftPolicy = SchedulePolicy::Rr;
+    int draftQuantum = 5;
+};
+
+// 构造与设计稿一致的默认实验状态。
+AppState MakeDemoState();
+
+// 推进一个模拟 tick，更新 CPU 采样窗口、进程状态和日志。
+void AdvanceTick(AppState& state);
+
+// 仅重置进程实验，保留当前目录结构、终端历史和调度策略。
+void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum);
+
+void AppendLog(AppState& state, int pid, std::string message);
+
+double CpuPercent(const AppState& state);
+double ProcessCpuPercent(const ProcessInfo& process);
+double MemoryPercent(const AppState& state);
+std::string PercentText(double percent, int decimals);
+
+ProcessInfo* FindProcess(AppState& state, int pid);
+const ProcessInfo* FindProcess(const AppState& state, int pid);
+ProcessInfo* SelectedProcess(AppState& state);
+const ProcessInfo* SelectedProcess(const AppState& state);
+bool MatchesProcessFilter(const ProcessInfo& process, std::string_view filter);
+std::vector<const ProcessInfo*> VisibleProcesses(const AppState& state);
+int VisibleProcessPosition(const AppState& state);
+ProcessInfo& AddProcess(AppState& state, std::string name, std::string path);
+void RemoveProcess(AppState& state, int pid);
+void MoveProcessSelection(AppState& state, int delta);
+
+std::string JoinPath(std::string_view parent, std::string_view name);
+std::string ParentPath(std::string_view path);
+std::string BaseName(std::string_view path);
+std::string NormalizePath(std::string_view base, std::string_view input);
+
+const std::vector<FileEntry>& DirectoryEntries(const AppState& state, std::string_view path);
+FileEntry* FindFile(AppState& state, std::string_view path);
+const FileEntry* FindFile(const AppState& state, std::string_view path);
+FileEntry* SelectedFile(AppState& state);
+const FileEntry* SelectedFile(const AppState& state);
+bool CreateFile(AppState& state, std::string_view directory, std::string name, bool directoryEntry,
+                std::string& error);
+bool DeleteFile(AppState& state, std::string_view path, std::string& error);
+void SaveFileContent(AppState& state, std::string_view path, const std::vector<std::string>& lines);
+
+std::vector<std::pair<std::string, int>> FlattenDirectories(const AppState& state);
+int LocationIndexOfPath(const AppState& state, std::string_view path);
+void SyncLocationSelection(AppState& state);
+void SetCwd(AppState& state, std::string_view path);
+
+std::string FormatSize(int bytes);
+std::string FormatDiskUsage(int blocks, int blockSize);
+std::string PadNumber(int value, int width);
+std::string ShortenText(std::string_view text, int width);
+
+} // namespace interface
+
+#endif // OSDESIGN_INTERFACE_MODEL_H
