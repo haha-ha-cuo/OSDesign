@@ -1,0 +1,176 @@
+#include "FileSystem.h"
+
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+void expect(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+void testFcb() {
+    FCB fcb;
+    fcb.ino = 3;
+    fcb.open = true;
+    expect(fcb.isOpen(), "FCB is open");
+    fcb.reset();
+    expect(!fcb.isOpen() && fcb.ino == -1, "FCB reset");
+}
+
+void testDirectoryAndFile() {
+    FileSystem fs;
+    fs.format();
+
+    std::string cwd;
+    expect(fs.getcwd(0, cwd) == FileSystem::Status::Ok && cwd == "/", "root cwd");
+    expect(fs.mkdir("/a", 0) == FileSystem::Status::Ok, "mkdir /a");
+    expect(fs.chdir("/a", 0) == FileSystem::Status::Ok, "chdir /a");
+    expect(fs.getcwd(0, cwd) == FileSystem::Status::Ok && cwd == "/a", "cwd /a");
+
+    expect(fs.create("f", 0, FileSystem::AllocMethod::Indexed) == FileSystem::Status::Ok,
+           "create f");
+    FCB* handle = nullptr;
+    expect(fs.open("f", nullptr, true, true, handle) == FileSystem::Status::Ok, "open f");
+    expect(handle != nullptr && handle->open && handle->ino > 0 && handle->path == "f",
+           "open fills FCB");
+    expect(fs.write(handle, 0, "hello") == FileSystem::Status::Ok, "write hello");
+    expect(fs.seek(handle, 0, 0) == FileSystem::Status::Ok, "seek 0");
+    std::string text;
+    expect(fs.read(handle, 0, 5, text) == FileSystem::Status::Ok && text == "hello", "read hello");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close f");
+
+    FileSystem::Stat info;
+    expect(fs.stat("f", 0, info) == FileSystem::Status::Ok && info.size == 5, "stat f");
+    std::vector<FileSystem::DirEntry> entries;
+    expect(fs.list(".", 0, entries) == FileSystem::Status::Ok, "list /a");
+}
+
+void testHardLinkAndDeleteOpen() {
+    FileSystem fs;
+    fs.format();
+    expect(fs.create("/f", 0, FileSystem::AllocMethod::Indexed) == FileSystem::Status::Ok,
+           "create /f");
+
+    FCB* handle = nullptr;
+    expect(fs.open("/f", nullptr, true, true, handle) == FileSystem::Status::Ok, "open /f");
+    expect(fs.write(handle, 0, "data") == FileSystem::Status::Ok, "write /f");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close /f");
+
+    expect(fs.link("/f", "/g", 0) == FileSystem::Status::Ok, "link /g");
+    FileSystem::Stat info;
+    expect(fs.stat("/f", 0, info) == FileSystem::Status::Ok && info.linkCount == 2, "link count");
+    expect(fs.unlink("/f", 0) == FileSystem::Status::Ok, "unlink /f");
+    expect(fs.open("/g", nullptr, true, false, handle) == FileSystem::Status::Ok, "open /g");
+    std::string text;
+    expect(fs.read(handle, 0, 4, text) == FileSystem::Status::Ok && text == "data",
+           "read hard link");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close /g");
+
+    expect(fs.open("/g", nullptr, true, false, handle) == FileSystem::Status::Ok,
+           "open for delete");
+    expect(fs.unlink("/g", 0) == FileSystem::Status::Ok, "unlink open file");
+    std::string deleted;
+    expect(fs.read(handle, 0, 4, deleted) == FileSystem::Status::Ok && deleted == "data",
+           "read after unlink");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close deleted file");
+    expect(fs.stat("/g", 0, info) == FileSystem::Status::NotFound, "deleted path gone");
+}
+
+void testPermissions() {
+    FileSystem fs;
+    fs.format();
+    expect(fs.create("/p", 0, FileSystem::AllocMethod::Indexed) == FileSystem::Status::Ok,
+           "create /p");
+    FCB* handle = nullptr;
+    expect(fs.open("/p", nullptr, true, true, handle) == FileSystem::Status::Ok, "open /p");
+    expect(fs.write(handle, 0, "secret") == FileSystem::Status::Ok, "write /p");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close /p");
+    expect(fs.chmod("/p", 0, 6, 4) == FileSystem::Status::Ok, "chmod /p");
+
+    PCB other{};
+    other.pid = 1;
+    FCB* denied = nullptr;
+    expect(fs.open("/p", &other, true, true, denied) == FileSystem::Status::PermissionDenied,
+           "other write denied");
+    expect(fs.open("/p", &other, true, false, denied) == FileSystem::Status::Ok, "other read");
+    std::string text;
+    expect(fs.read(denied, other.pid, 6, text) == FileSystem::Status::Ok && text == "secret",
+           "other read content");
+    expect(fs.close(denied, &other) == FileSystem::Status::Ok, "close other");
+}
+
+void testAllocationMethods() {
+    const std::string data(3000, 'x');
+    for (FileSystem::AllocMethod method :
+         {FileSystem::AllocMethod::Contiguous, FileSystem::AllocMethod::Linked,
+          FileSystem::AllocMethod::Indexed}) {
+        FileSystem fs;
+        fs.format();
+        expect(fs.create("/f", 0, method) == FileSystem::Status::Ok, "create method");
+        FCB* handle = nullptr;
+        expect(fs.open("/f", nullptr, true, true, handle) == FileSystem::Status::Ok, "open method");
+        expect(fs.write(handle, 0, data) == FileSystem::Status::Ok, "write method");
+        expect(fs.seek(handle, 0, 0) == FileSystem::Status::Ok, "seek method");
+        std::string out;
+        expect(fs.read(handle, 0, data.size(), out) == FileSystem::Status::Ok && out == data,
+               "read method");
+        expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close method");
+        FileSystem::Stat info;
+        expect(fs.stat("/f", 0, info) == FileSystem::Status::Ok && info.method == method,
+               "stat method");
+    }
+}
+
+void testDiskFull() {
+    FileSystem fs;
+    fs.format();
+    expect(fs.create("/full", 0, FileSystem::AllocMethod::Contiguous) == FileSystem::Status::Ok,
+           "create full");
+    FCB* handle = nullptr;
+    expect(fs.open("/full", nullptr, true, true, handle) == FileSystem::Status::Ok, "open full");
+    const std::string data(55 * FileSystem::BLOCK_SIZE, 'f');
+    expect(fs.write(handle, 0, data) == FileSystem::Status::Ok, "fill disk");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close full");
+    expect(fs.freeBlocks() == 0, "disk full");
+
+    expect(fs.create("/over", 0, FileSystem::AllocMethod::Contiguous) == FileSystem::Status::Ok,
+           "create over");
+    expect(fs.open("/over", nullptr, true, true, handle) == FileSystem::Status::Ok, "open over");
+    expect(fs.write(handle, 0, "x") == FileSystem::Status::NotEnoughContiguous,
+           "contiguous full disk");
+    expect(fs.close(handle, nullptr) == FileSystem::Status::Ok, "close over");
+}
+
+void testDiskSchedule() {
+    const std::vector<int> requests{10, 20, 30};
+    const FileSystem::DiskPlan fcfs =
+        FileSystem::schedule(requests, 15, FileSystem::DiskAlgorithm::FCFS);
+    expect(fcfs.order == requests && fcfs.distance == 25, "FCFS");
+    const FileSystem::DiskPlan scan =
+        FileSystem::schedule(requests, 15, FileSystem::DiskAlgorithm::SCAN);
+    expect(scan.order == std::vector<int>{20, 30, 10} && scan.distance == 35, "SCAN");
+}
+
+} // namespace
+
+int main() {
+    try {
+        testFcb();
+        testDirectoryAndFile();
+        testHardLinkAndDeleteOpen();
+        testPermissions();
+        testAllocationMethods();
+        testDiskFull();
+        testDiskSchedule();
+        std::cout << "FileSystemTests PASS\n";
+    } catch (const std::exception& error) {
+        std::cerr << "FileSystemTests FAIL: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
