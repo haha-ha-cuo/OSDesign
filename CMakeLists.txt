@@ -15,6 +15,9 @@ FetchContent_MakeAvailable(ftxui)
 
 set(OSDESIGN_SOURCES
         src/Process.cpp
+        src/UserThread.cpp
+        src/FCB.cpp
+        src/FileSystem.cpp
         src/Dram.cpp
         src/Core.cpp
         src/CLOCK.cpp
@@ -36,7 +39,7 @@ target_compile_definitions(OSDesign PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests)
+    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests UserThreadTests)
         add_executable(${test_name} tests/${test_name}.cpp ${OSDESIGN_SOURCES})
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
         add_test(NAME ${test_name} COMMAND ${test_name})
