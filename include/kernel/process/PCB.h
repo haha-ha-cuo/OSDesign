@@ -11,7 +11,7 @@ class Process;
 
 class PCB {
 public:
-    enum State { READY, RUNNING, BLOCK, CREATING, END, BLANK };
+    enum State { READY, RUNNING, BLOCK, CREATING, END, BLANK, READY_SUSPENDED, BLOCK_SUSPENDED };
     State state = BLANK;
     int pid;
     std::string name;

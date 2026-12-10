@@ -14,8 +14,21 @@ Core::State Core::createProcess(PCB*& pcb, int memoryUnits) {
     pcb = nullptr;
     for (PCB& slot : dram.getPCBList()) {
         if (slot.state == PCB::BLANK) {
-            if (!dram.allocateMemory(pid_, memoryUnits)) {
-                return FAILURE;
+            while (!dram.allocateMemory(pid_, memoryUnits)) {
+                PCB* targetPcb = nullptr;
+                if (!Dispatcher::processes.empty()) {
+                    targetPcb = Dispatcher::processes.front().pcb;
+                } else {
+                    // 全部进程都在等待时，也可以换出阻塞进程腾出主存。
+                    for (PCB& candidate : dram.getPCBList()) {
+                        if (candidate.state == PCB::BLOCK) {
+                            targetPcb = &candidate;
+                            break;
+                        }
+                    }
+                }
+                if (targetPcb == nullptr) return FAILURE;
+                if (suspendProcess(targetPcb) == FAILURE) return FAILURE;
             }
             try {
                 if (!ipc.registerProcess(pid_)) {
@@ -67,6 +80,31 @@ Core::State Core::setProcessReady(PCB* pcb) {
     return SUCCESS;
 }
 
+Core::State Core::suspendProcess(PCB* targetPcb) {
+    if (targetPcb->state != PCB::READY && targetPcb->state != PCB::BLOCK) return FAILURE;
+    // 先确保交换成功，再退出调度；交换区满时进程仍可正常运行。
+    if (!dram.swapOut(targetPcb->pid)) return FAILURE;
+
+    if (targetPcb->state == PCB::BLOCK) {
+        // 保留等待队列中的位置，I/O 完成或信号量到达后仍需处理唤醒。
+        targetPcb->state = PCB::BLOCK_SUSPENDED;
+        return SUCCESS;
+    }
+
+    std::queue<Process> remainingProcesses;
+    while (!Dispatcher::processes.empty()) {
+        Process currentProcess = Dispatcher::processes.front();
+        Dispatcher::processes.pop();
+        // 目标进程不再入队，其他进程按原顺序保留。
+        if (currentProcess.pcb != targetPcb) {
+            remainingProcesses.push(currentProcess);
+        }
+    }
+    Dispatcher::processes = std::move(remainingProcesses);
+    targetPcb->state = PCB::READY_SUSPENDED;
+    return SUCCESS;
+}
+
 Core::State Core::loadfile(Process* process, const std::string& filename) {
     if (process == nullptr) {
         return FAILURE;
@@ -111,7 +149,11 @@ Core::State Core::processBlocked() {
     if (pcb->IOtag) {
         return SUCCESS;
     }
-    setProcessReady(pcb);
+    if (pcb->state == PCB::BLOCK_SUSPENDED) {
+        pcb->state = PCB::READY_SUSPENDED;
+    } else {
+        setProcessReady(pcb);
+    }
     blockedProcesses.pop();
     return SUCCESS;
 }
@@ -131,6 +173,10 @@ void Core::block(PCB* pcb, Semaphore* semaphore) {
 void Core::wakeup(PCB* pcb, Semaphore* semaphore) {
     pcb = semaphore->PCBlist.front();
     semaphore->PCBlist.pop_front();
+    if (pcb->state == PCB::BLOCK_SUSPENDED) {
+        pcb->state = PCB::READY_SUSPENDED;
+        return;
+    }
     pcb->state = PCB::READY;
     Dispatcher::addProcess(*pcb->process);
 }

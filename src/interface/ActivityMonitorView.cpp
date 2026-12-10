@@ -47,8 +47,8 @@ enum MonitorAction {
     ProcessBase = 1000
 };
 
-const char* const kToolbarLabels[] = {"新建进程", "挂起（未实现）", "激活（未实现）",
-                                      "结束进程", "暂停模拟",       "单步推进"};
+const char* const kToolbarLabels[] = {"新建进程", "挂起就绪/阻塞进程", "激活（未实现）",
+                                      "结束进程", "暂停模拟",          "单步推进"};
 
 bool IsCharacter(const Event& event, char lower) {
     if (!event.is_character()) return false;
@@ -239,6 +239,10 @@ Element ProcessPanel(const AppState& state, theme::HitRegions& hits) {
     Elements titleRow;
     titleRow.push_back(text(" "));
     titleRow.push_back(text("进程") | ftxui::bold);
+    const auto suspended =
+        std::count_if(state.processes.begin(), state.processes.end(),
+                      [](const ProcessInfo& process) { return process.state == "挂起"; });
+    titleRow.push_back(text("  挂起 " + std::to_string(suspended)) | ftxui::color(theme::kMuted));
     titleRow.push_back(text("  "));
     const auto addIcon = [&titleRow, &hits](std::string_view glyph, const ftxui::Color& color,
                                             int index, int focused) {
@@ -246,7 +250,11 @@ Element ProcessPanel(const AppState& state, theme::HitRegions& hits) {
         titleRow.push_back(text(" "));
     };
     addIcon("+", theme::kAccent, 0, focusedIcon);
-    addIcon("||", theme::kBorder, 1, focusedIcon);
+    const auto* selected = SelectedProcess(state);
+    addIcon("||",
+            selected && (selected->state == "就绪" || selected->state == "等待") ? theme::kText
+                                                                                 : theme::kBorder,
+            1, focusedIcon);
     addIcon("▶", theme::kBorder, 2, focusedIcon);
     addIcon("□", theme::kRed, 3, focusedIcon);
     titleRow.push_back(text("│") | ftxui::color(theme::kBorder));
@@ -542,7 +550,12 @@ void ActivityMonitorView::ActivateToolbar(AppState& state, int index) {
 }
 
 void ActivityMonitorView::SuspendSelected(AppState& state) {
-    AppendLog(state, state.selectedPid, "内核尚未实现进程挂起原语；未改变进程状态");
+    std::string error;
+    if (!state.kernel->Suspend(state.selectedPid, error)) {
+        AppendLog(state, state.selectedPid, std::move(error));
+        return;
+    }
+    SyncKernelState(state);
 }
 
 void ActivityMonitorView::WakeSelected(AppState& state) {

@@ -23,7 +23,10 @@ public:
         int value;
         std::list<PCB*> PCBlist;
     } Semaphore;
-    // 创建 PCB 并预留指定数量的私有内存单元；失败时 pcb 为空。
+    /**
+     * 创建 PCB 并申请私有内存；不足时优先按就绪队列顺序换出，无就绪进程则选择阻塞进程。
+     * 失败时 pcb 为空，之前已换出的进程保持挂起。
+     */
     State createProcess(PCB*& pcb, int memoryUnits = 1);
     State createChildProcess(PCB* pcb);
     // 回收由本 Core 创建且已处于 END 状态的进程的私有内存和 IPC 引用，保留 PCB 供统计。
@@ -51,6 +54,11 @@ public:
         FULL,
         EMPTY,
     };
+    /**
+     * targetPcb 须指向本 Core 的有效 PCB，支持 READY 和 BLOCK 状态；阻塞挂起保留等待队列位置。
+     * 换出失败时保留状态和队列，成功后保留 PCB 执行现场。
+     */
+    State suspendProcess(PCB* targetPcb);
 };
 
 #endif

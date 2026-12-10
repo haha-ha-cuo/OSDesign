@@ -151,6 +151,10 @@ void SyncKernelState(AppState& state) {
                     case UserThreadScheduler::State::Finished: threadState = "结束"; break;
                     case UserThreadScheduler::State::Killed: threadState = "撤销"; break;
                 }
+                if (pcb.state == PCB::READY_SUSPENDED &&
+                    (thread.state == UserThreadScheduler::State::Ready ||
+                     thread.state == UserThreadScheduler::State::Running))
+                    threadState = "挂起";
                 process->threads.push_back(
                     {thread.tid, threadState, static_cast<int>(thread.pc), thread.cpuTicks});
             }
@@ -170,9 +174,17 @@ void SyncKernelState(AppState& state) {
         switch (pcb.state) {
             case PCB::RUNNING: process->state = "运行"; break;
             case PCB::READY: process->state = "就绪"; break;
+            case PCB::READY_SUSPENDED:
+                process->state = "挂起";
+                process->waitReason = "就绪挂起；等待激活";
+                break;
             case PCB::BLOCK:
                 process->state = "等待";
                 process->waitReason = pcb.IOtag ? "I/O" : "信号量";
+                break;
+            case PCB::BLOCK_SUSPENDED:
+                process->state = "挂起";
+                process->waitReason = pcb.IOtag ? "阻塞挂起；等待 I/O" : "阻塞挂起；等待信号量";
                 break;
             case PCB::END: process->state = "结束"; break;
             default: process->state = "创建"; break;
@@ -313,8 +325,8 @@ ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std
         return nullptr;
     }
     const int pid = state.kernel->Create(name, path, source, error);
-    if (!pid) return nullptr;
     SyncKernelState(state);
+    if (!pid) return nullptr;
     state.processFilter.clear();
     state.processSearch = false;
     SelectProcess(state, pid);

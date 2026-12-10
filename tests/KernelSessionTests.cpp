@@ -1,6 +1,8 @@
+#include "interface/ActivityMonitorView.h"
 #include "interface/Model.h"
 #include "kernel/core/CLOCK.h"
 #include "kernel/process/Dispatcher.h"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -48,6 +50,109 @@ void TestPreemptionPreservesInstruction() {
                 process->exitCode == 7 && interface::FindProcess(state, second)->cpuTime == 3 &&
                 state.memoryUsedUnits == 0,
             "EXIT、PC 或真实内存回收未反映到 UI");
+}
+
+void TestReadySuspend() {
+    interface::AppState state;
+    state.timeQuantum = 2;
+    const int first = Create(state, "COMPUTE 8\nEXIT 7");
+    const int second = Create(state, "COMPUTE 3\nEXIT 9");
+    const int third = Create(state, "COMPUTE 1\nEXIT 0");
+    interface::AdvanceTick(state);
+    interface::AdvanceTick(state);
+    Require(state.kernel->readyPids() == std::deque<int>({third, first}),
+            "挂起前的就绪队列顺序错误");
+    Require(state.kernel->memory().writePrivate(first, 0, 42), "写入私有内存失败");
+    state.selectedPid = first;
+    interface::ActivityMonitorView monitor;
+    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    const auto* process = interface::FindProcess(state, first);
+    Require(process->state == "挂起" && process->memoryUnits == 0 && state.memoryUsedUnits == 2 &&
+                state.kernel->entries().at(first).process.pcb->state == PCB::READY_SUSPENDED &&
+                state.kernel->readyPids() == std::deque<int>({third}) &&
+                state.kernel->runningPid() == second && state.kernel->sliceUsed() == 0 &&
+                !state.kernel->memory().readPrivate(first, 0),
+            "挂起未同步 PCB、就绪队列或主存占用");
+    std::string error;
+    Require(!state.kernel->Suspend(first, error) && !state.kernel->Suspend(second, error),
+            "不能重复挂起或挂起正在运行的进程");
+    for (int i = 0; i < 10; ++i)
+        interface::AdvanceTick(state);
+    process = interface::FindProcess(state, first);
+    Require(process->state == "挂起" && process->pc == 0 && process->cpuTime == 2 &&
+                process->instructionRemainingTicks == 6 &&
+                interface::FindProcess(state, second)->state == "结束" &&
+                interface::FindProcess(state, third)->state == "结束" &&
+                state.kernel->runningPid() == 0 && state.kernel->readyPids().empty(),
+            "挂起进程仍被调度、执行现场改变或其他进程无法继续执行");
+    interface::RemoveProcess(state, first);
+    Require(!state.kernel->entries().contains(first) && state.memoryUsedUnits == 0,
+            "删除挂起进程失败");
+}
+
+void TestBlockedSuspendWithIo() {
+    interface::AppState state;
+    const int first = Create(state, "IO 3\nCOMPUTE 1\nEXIT 0");
+    const int second = Create(state, "IO 1\nCOMPUTE 1\nEXIT 0");
+    interface::AdvanceTick(state);
+    state.selectedPid = first;
+    interface::ActivityMonitorView monitor;
+    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    auto* pcb = state.kernel->entries().at(first).process.pcb;
+    const auto* process = interface::FindProcess(state, first);
+    Require(pcb->state == PCB::BLOCK_SUSPENDED && process->state == "挂起" &&
+                process->waitReason == "阻塞挂起；等待 I/O" && process->memoryUnits == 0 &&
+                state.memoryUsedUnits == 1 && pcb->ioRemainingTicks == 2 &&
+                state.kernel->readyPids().empty(),
+            "I/O 阻塞挂起未保留等待状态或未释放主存");
+    std::string error;
+    Require(!state.kernel->Suspend(first, error), "不能重复挂起阻塞挂起进程");
+    interface::AdvanceTick(state);
+    Require(pcb->state == PCB::BLOCK_SUSPENDED && pcb->ioRemainingTicks == 1 &&
+                interface::FindProcess(state, second)->ioRemainingTicks == 1,
+            "挂起不应改变 I/O 服务顺序");
+    interface::AdvanceTick(state);
+    Require(pcb->state == PCB::READY_SUSPENDED && !pcb->IOtag && pcb->ioRemainingTicks == 0 &&
+                interface::FindProcess(state, first)->waitReason == "就绪挂起；等待激活" &&
+                state.kernel->readyPids().empty() && state.kernel->runningPid() == 0,
+            "I/O 完成后应转为就绪挂起，不能进入调度");
+    for (int i = 0; i < 3; ++i)
+        interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, second)->state == "结束" &&
+                pcb->state == PCB::READY_SUSPENDED && pcb->programCounter == 1 &&
+                pcb->CPUTime == 0 && state.memoryUsedUnits == 0,
+            "挂起进程继续执行或阻碍了后续 I/O 进程");
+}
+
+void TestBlockedSuspendWithSemaphore() {
+    interface::AppState state;
+    const int first = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
+    const int second = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
+    interface::AdvanceTick(state);
+    state.selectedPid = first;
+    interface::ActivityMonitorView monitor;
+    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    auto* pcb = state.kernel->entries().at(first).process.pcb;
+    Require(pcb->state == PCB::BLOCK_SUSPENDED &&
+                interface::FindProcess(state, first)->waitReason == "阻塞挂起；等待信号量" &&
+                state.kernel->memoryUsed(first) == 0,
+            "信号量阻塞挂起未保留等待原因或未换出");
+    interface::AdvanceTick(state);
+    Create(state, "V 1\nV 1\nEXIT 0");
+    interface::AdvanceTick(state);
+    Require(pcb->state == PCB::READY_SUSPENDED &&
+                state.kernel->entries().at(second).process.pcb->state == PCB::BLOCK &&
+                state.kernel->readyPids().empty(),
+            "第一次 V 应仅唤醒队首挂起进程，且不加入就绪队列");
+    interface::AdvanceTick(state);
+    Require(state.kernel->readyPids() == std::deque<int>({second}),
+            "第二次 V 应正常唤醒后续阻塞进程");
+    for (int i = 0; i < 3; ++i)
+        interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, second)->state == "结束" &&
+                pcb->state == PCB::READY_SUSPENDED && pcb->programCounter == 1 &&
+                pcb->CPUTime == 1 && state.memoryUsedUnits == 0,
+            "信号量唤醒错误调度了挂起进程或破坏了后续等待者");
 }
 
 void TestIoAndYield() {
@@ -111,6 +216,8 @@ void TestSessionIsolationAndCancellation() {
     Require(second.tick == 1 && first.tick == 2 &&
                 interface::FindProcess(second, reader)->lastReadValue == 0,
             "会话时钟、PCB 队列或共享内存串扰");
+    std::string error;
+    Require(first.kernel->Suspend(1, error), "删除前的 I/O 阻塞挂起失败");
     interface::RemoveProcess(first, 1);
     for (int i = 0; i < 30; ++i)
         interface::AdvanceTick(first);
@@ -123,6 +230,7 @@ void TestSessionIsolationAndCancellation() {
     interface::AppState sem;
     const int waiter = Create(sem, "P 1\nEXIT 0");
     interface::AdvanceTick(sem);
+    Require(sem.kernel->Suspend(waiter, error), "删除前的信号量阻塞挂起失败");
     interface::RemoveProcess(sem, waiter);
     const int next = Create(sem, "V 1\nP 1\nEXIT 0");
     for (int i = 0; i < 3; ++i)
@@ -148,25 +256,75 @@ void TestLoadingAndCapacity() {
             "创建进程没有执行编辑后的文件内容");
     interface::RemoveProcess(state, 1);
     interface::RemoveProcess(state, edited);
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < Dram::privateMemoryUnits; ++i)
         Create(state, "COMPUTE 1\nEXIT 0");
-    Require(state.memoryUsedUnits == 16 &&
+    const int first = state.processes.front().pid;
+    Require(interface::AddProcess(state, "overflow", "/examples/program.txt", error) &&
+                state.processes.size() == 17 && state.memoryUsedUnits == Dram::privateMemoryUnits &&
+                interface::FindProcess(state, first)->state == "挂起" &&
+                interface::FindProcess(state, first)->memoryUnits == 0 &&
+                state.kernel->entries().at(first).process.pcb->state == PCB::READY_SUSPENDED,
+            "第 17 个进程应触发自动换出，保留旧进程并同步挂起状态");
+    Require(std::any_of(state.logs.begin(), state.logs.end(),
+                        [](const auto& log) {
+                            return log.message.find("自动换出：READY → READY_SUSPENDED") !=
+                                   std::string::npos;
+                        }),
+            "自动换出缺少界面日志");
+    while (state.processes.size() < Dram::processCapacity)
+        Require(interface::AddProcess(state, "fill", "/examples/program.txt", error) != nullptr,
+                "PCB 未满时未能利用交换区继续创建");
+    Require(state.memoryUsedUnits == Dram::privateMemoryUnits &&
+                std::count_if(state.processes.begin(), state.processes.end(),
+                              [](const auto& process) { return process.state == "挂起"; }) ==
+                    Dram::swapMemoryUnits &&
                 !interface::AddProcess(state, "overflow", "/examples/program.txt", error),
-            "未遵守内核 PCB 或内存容量限制");
+            "应容纳主存与交换区中的进程，PCB 满后停止创建");
     interface::RemoveProcess(state, state.processes.front().pid);
     Require(interface::AddProcess(state, "reused", "/examples/program.txt", error) &&
-                state.memoryUsedUnits == 16,
+                state.memoryUsedUnits == Dram::privateMemoryUnits,
             "删除后未释放 PCB 和内存供重用");
+}
+
+void TestAutomaticBlockedSwapDisplay() {
+    interface::AppState state;
+    for (int i = 0; i < Dram::privateMemoryUnits; ++i)
+        Create(state, "P 1\nEXIT 0");
+    for (int i = 0; i < Dram::privateMemoryUnits; ++i)
+        interface::AdvanceTick(state);
+    Require(state.kernel->readyPids().empty() && state.kernel->runningPid() == 0,
+            "消费者应全部等待信号量");
+    const int first = state.processes.front().pid;
+    Create(state, "V 1\nEXIT 0");
+    Require(state.processes.size() == 17 && state.memoryUsedUnits == Dram::privateMemoryUnits &&
+                interface::FindProcess(state, first)->state == "挂起" &&
+                interface::FindProcess(state, first)->waitReason == "阻塞挂起；等待信号量" &&
+                state.kernel->entries().at(first).process.pcb->state == PCB::BLOCK_SUSPENDED,
+            "无就绪进程时应换出阻塞进程，并同步到界面");
+    Require(std::any_of(state.logs.begin(), state.logs.end(),
+                        [](const auto& log) {
+                            return log.message.find("自动换出：BLOCK → BLOCK_SUSPENDED") !=
+                                   std::string::npos;
+                        }),
+            "自动阻塞挂起缺少日志");
+    interface::AdvanceTick(state);
+    Require(state.kernel->entries().at(first).process.pcb->state == PCB::READY_SUSPENDED &&
+                interface::FindProcess(state, first)->state == "挂起",
+            "新生产者唤醒换出进程后仍应显示挂起");
 }
 } // namespace
 
 int main() {
     try {
         TestPreemptionPreservesInstruction();
+        TestReadySuspend();
+        TestBlockedSuspendWithIo();
+        TestBlockedSuspendWithSemaphore();
         TestIoAndYield();
         TestSemaphoreAndSharedBuffer();
         TestSessionIsolationAndCancellation();
         TestLoadingAndCapacity();
+        TestAutomaticBlockedSwapDisplay();
         std::cout << "TUI 与真实内核集成测试通过\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

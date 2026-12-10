@@ -40,9 +40,22 @@ int KernelSession::Create(const std::string& name, const std::string& path,
         error = "程序指令解析失败";
         return 0;
     }
+    std::vector<PCB*> swapCandidates;
+    for (const auto& [pid, entry] : entries_) {
+        auto* candidate = entry.process.pcb;
+        if (candidate->state == PCB::READY || candidate->state == PCB::BLOCK)
+            swapCandidates.push_back(candidate);
+    }
     PCB* pcb = nullptr;
-    if (core_.createProcess(pcb) != Core::SUCCESS) {
-        error = "PCB 或私有内存不足";
+    const auto result = core_.createProcess(pcb);
+    for (const auto* candidate : swapCandidates) {
+        if (candidate->state == PCB::READY_SUSPENDED)
+            Record(candidate->pid, "主存不足，自动换出：READY → READY_SUSPENDED");
+        if (candidate->state == PCB::BLOCK_SUSPENDED)
+            Record(candidate->pid, "主存不足，自动换出：BLOCK → BLOCK_SUSPENDED");
+    }
+    if (result != Core::SUCCESS) {
+        error = "创建失败：PCB、主存或交换区不足";
         return 0;
     }
     auto& entry = entries_[pcb->pid];
@@ -107,6 +120,8 @@ int KernelSession::Step(bool roundRobin, int quantum) {
     PCB* waiting = Core::blockedProcesses.empty() ? nullptr : Core::blockedProcesses.front();
     core_.processBlocked();
     if (waiting && waiting->state == PCB::READY) Record(waiting->pid, "I/O 完成 → READY");
+    if (waiting && waiting->state == PCB::READY_SUSPENDED)
+        Record(waiting->pid, "I/O 完成 → READY_SUSPENDED；等待换入");
     int busyPid = 0;
     if (cpu_.pcb) {
         auto* pcb = cpu_.pcb;
@@ -126,6 +141,8 @@ int KernelSession::Step(bool roundRobin, int quantum) {
             result = cpu_.execute(instruction);
             if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY)
                 Record(semaphoreWaiter->pid, "V 唤醒 → READY");
+            if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY_SUSPENDED)
+                Record(semaphoreWaiter->pid, "V 唤醒 → READY_SUSPENDED；等待换入");
         }
         if (pcb->CPUTime > previousCpuTime) busyPid = pcb->pid;
         if (result == CPU::ERROR || result == CPU::END) {
@@ -228,6 +245,28 @@ void KernelSession::Remove(int pid) {
     Record(pid, "进程已结束并移除");
     *pcb = PCB{};
     entries_.erase(pid);
+}
+
+bool KernelSession::Suspend(int pid, std::string& error) {
+    const auto entry = entries_.find(pid);
+    if (entry == entries_.end()) {
+        error = "请选择要挂起的进程";
+        return false;
+    }
+    auto* pcb = entry->second.process.pcb;
+    if (pcb->state != PCB::READY && pcb->state != PCB::BLOCK) {
+        error = "当前仅支持挂起就绪（READY）或阻塞（BLOCK）进程";
+        return false;
+    }
+    Scope scope(*this);
+    if (core_.suspendProcess(pcb) != Core::SUCCESS) {
+        error = "挂起失败：内存换出失败，进程保持原状态";
+        return false;
+    }
+    Record(pid, pcb->state == PCB::BLOCK_SUSPENDED
+                    ? "BLOCK → BLOCK_SUSPENDED；已换出至模拟交换区，继续等待原事件"
+                    : "READY → READY_SUSPENDED；已换出至模拟交换区并释放主存");
+    return true;
 }
 
 std::deque<int> KernelSession::readyPids() const {

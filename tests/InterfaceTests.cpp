@@ -89,11 +89,14 @@ void TestMonitorClicks() {
     ClickLabel(app, "consumer");
     Require(app.state().selectedPid == 2, "点击进程行未选择对应 PID");
     ClickLabel(app, " || ");
-    Require(interface::SelectedProcess(app.state())->state == "就绪" &&
-                app.state().logs.back().message.find("未实现") != std::string::npos,
-            "未实现的挂起不应改变 PCB");
+    Require(interface::SelectedProcess(app.state())->state == "挂起" &&
+                app.state().kernel->readyPids() == std::deque<int>({1, 3, 4}) &&
+                app.state().memoryUsedUnits == 3,
+            "点击挂起应换出就绪进程并更新内存显示");
     ClickLabel(app, " ▶ ");
-    Require(interface::SelectedProcess(app.state())->state == "就绪", "唤醒按钮未生效");
+    Require(interface::SelectedProcess(app.state())->state == "挂起" &&
+                app.state().logs.back().message.find("未实现") != std::string::npos,
+            "尚未实现的激活不应改变挂起状态");
     ClickLabel(app, " ▶ ", 1);
     Require(app.state().running, "运行按钮未生效");
     ClickLabel(app, " || ", 1);
@@ -143,6 +146,31 @@ void TestMonitorClicks() {
     ClickLabel(app, "[帮助]");
     ClickLabel(app, "[ 关闭 ]");
     Require(app.state().dialog.kind == interface::DialogKind::None, "帮助关闭按钮无效");
+}
+
+void TestAutomaticSuspendDisplay() {
+    interface::AppComponent app;
+    auto& state = app.state();
+    state.running = false;
+    std::string error;
+    while (state.processes.size() < Dram::privateMemoryUnits) {
+        const std::string path =
+            state.processes.size() % 2 == 0 ? "/examples/producer.txt" : "/examples/consumer.txt";
+        Require(interface::AddProcess(state, "fill", path, error) != nullptr, error);
+    }
+    const int first = state.processes.front().pid;
+    app.OnEvent(ftxui::Event::Character('n'));
+    SendText(app, "overflow");
+    app.OnEvent(ftxui::Event::Return);
+    Require(state.dialog.kind == interface::DialogKind::None && state.processes.size() == 17 &&
+                interface::FindProcess(state, first)->state == "挂起",
+            "通过新建对话框添加第 17 个进程未触发挂起");
+    const auto text = RenderElement(app.OnRender());
+    RequireContains(text, "挂起 1", "进程栏");
+    RequireContains(text, "自动换出", "日志");
+    state.selectedPid = first;
+    state.processScroll = 0;
+    RequireContains(RenderElement(app.OnRender()), "就绪挂起", "被换出的进程行");
 }
 
 void TestExplorerClicks() {
@@ -386,7 +414,7 @@ void TestUiReadyQueueChanges() {
     monitor.OnEvent(state, ftxui::Event::Character('s'));
     monitor.OnEvent(state, ftxui::Event::Character('w'));
     Require(state.kernel->readyPids() == std::deque<int>({2, 3}) && state.kernel->sliceUsed() == 1,
-            "未实现的挂起/激活不应影响调度队列");
+            "不支持挂起运行进程，失败不应影响调度队列");
     interface::AdvanceTick(state);
     Require(state.kernel->runningPid() == 2 && state.kernel->sliceUsed() == 0,
             "未按真实时间片切换");
@@ -563,6 +591,7 @@ int main() {
     try {
         TestTabClicks();
         TestMonitorClicks();
+        TestAutomaticSuspendDisplay();
         TestExplorerClicks();
         TestSummaryLayout();
         TestUiRoundRobin();

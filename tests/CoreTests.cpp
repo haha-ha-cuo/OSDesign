@@ -114,10 +114,103 @@ void testPrivateMemoryLifecycle() {
     }
 }
 
+void testCreateWithAutomaticSwap() {
+    Core core;
+    Dispatcher::processes = {};
+    PCB* first = nullptr;
+    PCB* second = nullptr;
+    PCB* third = nullptr;
+    PCB* created = nullptr;
+    Process firstProcess;
+    Process secondProcess;
+    Process thirdProcess;
+    Process createdProcess;
+    if (core.createProcess(first, 4) != Core::SUCCESS ||
+        core.createProcess(second, 4) != Core::SUCCESS ||
+        core.createProcess(third, 8) != Core::SUCCESS)
+        throw std::runtime_error("自动换出测试创建失败");
+    first->process = &firstProcess;
+    firstProcess.pcb = first;
+    second->process = &secondProcess;
+    secondProcess.pcb = second;
+    third->process = &thirdProcess;
+    thirdProcess.pcb = third;
+    // 入队顺序不同于 PCB 顺序，验证按就绪队列选择目标。
+    core.setProcessReady(second);
+    core.setProcessReady(first);
+    core.setProcessReady(third);
+    first->programCounter = 2;
+    first->instructionRemainingTicks = 3;
+    core.dram.writePrivate(third->pid, 0, 42);
+
+    if (core.createProcess(created, 8) != Core::SUCCESS || first->state != PCB::READY_SUSPENDED ||
+        second->state != PCB::READY_SUSPENDED || third->state != PCB::READY ||
+        created->state != PCB::CREATING || Dispatcher::processes.size() != 1 ||
+        Dispatcher::processes.front().pcb != third || first->programCounter != 2 ||
+        first->instructionRemainingTicks != 3 || core.dram.readPrivate(first->pid, 0) ||
+        core.dram.readPrivate(second->pid, 0) || core.dram.readPrivate(third->pid, 0) != 42 ||
+        core.dram.readPrivate(created->pid, 7) != 0)
+        throw std::runtime_error("创建应连续换出两个就绪进程，并保留执行现场和其他进程数据");
+    created->process = &createdProcess;
+    createdProcess.pcb = created;
+    core.setProcessReady(created);
+    core.dram.writePrivate(created->pid, 0, 99);
+
+    PCB* failed = nullptr;
+    const int nextPid = core.pid_;
+    if (core.createProcess(failed, 12) != Core::FAILURE || failed != nullptr ||
+        core.pid_ != nextPid || core.dram.getPCBList()[4].state != PCB::BLANK ||
+        third->state != PCB::READY_SUSPENDED || created->state != PCB::READY ||
+        Dispatcher::processes.size() != 1 || Dispatcher::processes.front().pcb != created ||
+        core.dram.readPrivate(created->pid, 0) != 99)
+        throw std::runtime_error("交换区不足应停止创建，保留已换出的状态及未换出的就绪进程");
+    Dispatcher::processes = {};
+}
+
+void testReadySuspendSwapCapacity() {
+    Core core;
+    Dispatcher::processes = {};
+    PCB* first = nullptr;
+    PCB* second = nullptr;
+    Process firstProcess;
+    Process secondProcess;
+    if (core.createProcess(first, Dram::privateMemoryUnits) != Core::SUCCESS)
+        throw std::runtime_error("挂起测试创建失败");
+    first->process = &firstProcess;
+    firstProcess.pcb = first;
+    core.setProcessReady(first);
+    if (core.suspendProcess(first) != Core::SUCCESS || first->state != PCB::READY_SUSPENDED ||
+        !Dispatcher::processes.empty() || core.dram.readPrivate(first->pid, 0))
+        throw std::runtime_error("挂起未换出内存或未退出就绪队列");
+    if (core.suspendProcess(first) != Core::FAILURE) throw std::runtime_error("重复挂起应失败");
+
+    if (core.createProcess(second, Dram::privateMemoryUnits) != Core::SUCCESS)
+        throw std::runtime_error("挂起释放的主存无法重用");
+    second->process = &secondProcess;
+    secondProcess.pcb = second;
+    core.setProcessReady(second);
+    core.dram.writePrivate(second->pid, 0, 42);
+    if (core.suspendProcess(second) != Core::FAILURE || second->state != PCB::READY ||
+        Dispatcher::processes.size() != 1 || Dispatcher::processes.front().pcb != second ||
+        core.dram.readPrivate(second->pid, 0) != 42)
+        throw std::runtime_error("交换区满时不应改变进程状态、内存或就绪队列");
+
+    first->state = PCB::END;
+    if (core.releaseProcessMemory(*first) != Core::SUCCESS ||
+        core.suspendProcess(second) != Core::SUCCESS || second->state != PCB::READY_SUSPENDED ||
+        !Dispatcher::processes.empty())
+        throw std::runtime_error("结束挂起进程后未释放交换区供重用");
+    second->state = PCB::END;
+    if (core.releaseProcessMemory(*second) != Core::SUCCESS)
+        throw std::runtime_error("挂起进程回收失败");
+}
+
 int main() {
     try {
         testBlockedProcesses();
         testPrivateMemoryLifecycle();
+        testCreateWithAutomaticSwap();
+        testReadySuspendSwapCapacity();
         Core core;
         for (PCB& slot : core.dram.getPCBList()) {
             PCB* pcb = nullptr;
@@ -125,6 +218,10 @@ int main() {
                 slot.state != PCB::CREATING || slot.CPUTime != 0 || slot.programCounter != 0) {
                 throw std::runtime_error("创建未返回真实的主存槽位");
             }
+            // 回收主存但保留 END PCB，单独验证 PCB 表容量。
+            pcb->state = PCB::END;
+            if (core.releaseProcessMemory(*pcb) != Core::SUCCESS)
+                throw std::runtime_error("PCB 容量测试回收主存失败");
         }
         PCB* full = nullptr;
         if (core.createProcess(full) != Core::FAILURE || full != nullptr) {

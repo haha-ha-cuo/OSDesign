@@ -38,6 +38,8 @@ public:
     bool YieldThread(int pid);
     IpcManager& ipc() { return core_.ipc; }
     Dram& memory() { return core_.dram; }
+    // 支持就绪和阻塞进程；失败原因写入 error。
+    bool Suspend(int pid, std::string& error);
     void Remove(int pid);
     const std::map<int, Entry>& entries() const { return entries_; }
     int tick() const { return tick_; }
