@@ -234,6 +234,78 @@ void TestSessionIsolationAndCancellation() {
     Require(interface::FindProcess(sem, next)->state == "结束", "删除 P 等待者后信号量队列损坏");
 }
 
+void TestProducerConsumerRestart() {
+    auto state = interface::MakeDemoState();
+    int producer = state.processes[0].pid;
+    int consumer = state.processes[1].pid;
+    interface::AdvanceTick(state);
+    interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, producer)->pc == 2, "原生产者应已拿到空位和互斥锁");
+
+    for (int restart = 0; restart < 2; ++restart) {
+        interface::RemoveProcess(state, producer);
+        interface::RemoveProcess(state, consumer);
+        std::string error;
+        auto* process = interface::AddProcess(state, "producer", "/examples/producer.txt", error);
+        Require(process != nullptr, error);
+        producer = process->pid;
+        process = interface::AddProcess(state, "consumer", "/examples/consumer.txt", error);
+        Require(process != nullptr, error);
+        consumer = process->pid;
+        for (int tick = 0; tick < 100; ++tick)
+            interface::AdvanceTick(state);
+        constexpr int loopTicks = 23;
+        Require(interface::FindProcess(state, producer)->cpuTime > loopTicks &&
+                    interface::FindProcess(state, consumer)->cpuTime > loopTicks,
+                "重新启动后生产者和消费者应各完成一轮，并继续运行");
+    }
+}
+
+void TestCancellationAfterSemaphoreHandoff() {
+    interface::AppState state;
+    state.timeQuantum = 1;
+    const int holder = Create(state, "P 2\nP 0\nCOMPUTE 10\nV 0\nV 1\nEXIT 0");
+    interface::AdvanceTick(state);
+    interface::AdvanceTick(state);
+    const int next = Create(state, "P 0\nV 0\nEXIT 0");
+    interface::AdvanceTick(state);
+    interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, next)->state == "阻塞", "后来的进程应正在等待锁");
+    interface::RemoveProcess(state, holder);
+    Require(interface::FindProcess(state, next)->state == "就绪", "回收的锁应唤醒等待者");
+    interface::RemoveProcess(state, next);
+
+    const int reuse = Create(state, "P 2\nP 2\nP 0\nV 0\nV 2\nV 2\nEXIT 0");
+    for (int tick = 0; tick < 10; ++tick)
+        interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, reuse)->state == "结束",
+            "还未执行下一条指令就被删除的进程应归还接到的锁，原生产者应归还空位");
+}
+
+void TestCancellationPreservesPublishedData() {
+    interface::AppState state;
+    const int waiter = Create(state, "P 1\nACCESS 0\nV 2\nEXIT 0");
+    interface::AdvanceTick(state);
+    const int producer = Create(state, "P 2\nWRITE 0 42\nV 1\nCOMPUTE 10\nEXIT 0");
+    for (int tick = 0; tick < 3; ++tick)
+        interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, waiter)->state == "就绪", "发布数据应唤醒等待者");
+    interface::RemoveProcess(state, producer);
+    interface::RemoveProcess(state, waiter);
+
+    const int fills = Create(state, "P 2\nP 2\nEXIT 0");
+    interface::AdvanceTick(state);
+    interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, fills)->state == "阻塞", "发布的数据仍应占用一个空位");
+    const int consumer = Create(state, "P 1\nACCESS 0\nV 2\nEXIT 0");
+    for (int tick = 0; tick < 5; ++tick)
+        interface::AdvanceTick(state);
+    Require(interface::FindProcess(state, consumer)->state == "结束" &&
+                interface::FindProcess(state, consumer)->lastReadValue == 42 &&
+                interface::FindProcess(state, fills)->state == "结束",
+            "被删除的等待者应归还已经收到的数据许可，让下一个消费者完成读取");
+}
+
 void TestLoadingAndCapacity() {
     interface::AppState state;
     Create(state, "COMPUTE 1\nEXIT 0");
@@ -319,6 +391,9 @@ int main() {
         TestIoAndYield();
         TestSemaphoreAndSharedBuffer();
         TestSessionIsolationAndCancellation();
+        TestProducerConsumerRestart();
+        TestCancellationAfterSemaphoreHandoff();
+        TestCancellationPreservesPublishedData();
         TestLoadingAndCapacity();
         TestAutomaticBlockedSwapDisplay();
         std::cout << "TUI 与真实内核集成测试通过\n";

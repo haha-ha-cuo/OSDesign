@@ -67,6 +67,7 @@ ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const
             firstAllowed = i + 1;
         }
     }
+    // 死锁预防：只能往更大的资源编号申请，避免形成循环等待。
     if (policy_ == Policy::Ordered) {
         for (std::size_t i = 0; i < firstAllowed; ++i) {
             if (amounts[i] > 0) {
@@ -120,6 +121,7 @@ std::optional<std::vector<int>> ResourceManager::safeSequence() const {
 }
 
 std::vector<int> ResourceManager::detectDeadlock() const {
+    // 只看进程正在等的资源。能继续的进程视为会归还手里的资源。
     Quantities work = available_;
     std::vector<int> remaining;
     for (const auto& [pid, process] : processes_) {
@@ -154,6 +156,7 @@ std::optional<ResourceManager::Recovery> ResourceManager::recoverOne() {
     if (deadlocked.empty()) {
         return std::nullopt;
     }
+    // 死锁解除：移除 PID 最大的死锁进程，回收资源后重试等待队列。
     const int victim = deadlocked.back();
     return Recovery{victim, removeProcess(victim).value()};
 }
@@ -174,6 +177,7 @@ bool ResourceManager::canGrant(int pid, std::span<const int> amounts) const {
     if (!fits(amounts, available_)) {
         return false;
     }
+    // 死锁避免：银行家算法先试分配，能找到安全序列才批准。
     if (policy_ == Policy::Banker) {
         return safeAfter(pid, amounts).has_value();
     }
@@ -191,6 +195,7 @@ void ResourceManager::grant(ProcessResources& process, std::span<const int> amou
 std::vector<int> ResourceManager::retryWaiters() {
     std::vector<int> granted;
     granted.reserve(waiting_.size());
+    // 按入队顺序重试，前面的请求暂时批不了也不耽误后面的。
     for (auto waiter = waiting_.begin(); waiter != waiting_.end();) {
         auto& process = processes_.at(*waiter);
         if (!canGrant(*waiter, process.pending)) {
@@ -228,6 +233,7 @@ std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
                     allocation[i] += trial[i];
                 }
             }
+            // 银行家算法按最大需求来算，剩余需求能满足才假定进程可以结束。
             bool canFinish = true;
             for (std::size_t i = 0; i < work.size(); ++i) {
                 if (process.maximum[i] - allocation[i] > work[i]) {

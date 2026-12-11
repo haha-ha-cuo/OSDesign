@@ -2,6 +2,7 @@
 #include "kernel/core/Core.h"
 #include "kernel/memory/Dram.h"
 #include "kernel/process/Dispatcher.h"
+#include <algorithm>
 
 void CPU::contextShifter() {
     if (pcb != nullptr && pcb->state == PCB::RUNNING) {
@@ -10,6 +11,47 @@ void CPU::contextShifter() {
     pcb = Dispatcher::nextProcess().pcb;
     if (pcb != nullptr) {
         pcb->state = PCB::RUNNING;
+    }
+}
+
+std::array<Core::Semaphore*, CPU::semaphoreCount> CPU::semaphores() {
+    return {&mutex, &full, &empty};
+}
+
+void CPU::consumeGrant(int index) {
+    auto owner = grants_.find(pcb);
+    if (index == Core::MUTEX) {
+        // V 仍允许由另一个进程发出，这时注销被归还的锁许可。
+        if (owner == grants_.end() || owner->second[index] == 0) {
+            owner = std::find_if(grants_.begin(), grants_.end(),
+                                 [](const auto& entry) { return entry.second[Core::MUTEX] > 0; });
+        }
+    } else if (owner != grants_.end() && owner->second[index] == 0) {
+        // 生产者把空位变成数据，消费者把数据变回空位。
+        index = index == Core::FULL ? Core::EMPTY : Core::FULL;
+    }
+    if (owner != grants_.end() && owner->second[index] > 0) --owner->second[index];
+}
+
+void CPU::postSemaphore(PCB* process, int index) {
+    auto* semaphore = semaphores()[index];
+    auto* waiter = semaphore->PCBlist.empty() ? nullptr : semaphore->PCBlist.front();
+    Core::signal(process, semaphore);
+    // P 唤醒后从下一条指令继续，许可在被调度前就已交给等待者。
+    if (waiter) ++grants_.at(waiter)[index];
+}
+
+void CPU::releaseProcessSemaphores(PCB* process, bool interrupted) {
+    for (auto* semaphore : semaphores()) {
+        const auto removed = std::erase(semaphore->PCBlist, process);
+        semaphore->value += static_cast<int>(removed);
+    }
+    const auto entry = grants_.extract(process);
+    if (entry.empty()) return;
+    const int last = interrupted ? Core::EMPTY : Core::MUTEX;
+    for (int index = Core::MUTEX; index <= last; ++index) {
+        for (int remaining = entry.mapped()[index]; remaining > 0; --remaining)
+            postSemaphore(process, index);
     }
 }
 
@@ -92,15 +134,17 @@ CPU::State CPU::execute(Instruction instruction) {
 
         case Instruction::P:
         case Instruction::V: {
-            if (instruction.argument < Core::MUTEX || instruction.argument > Core::EMPTY ||
-                pcb->instructionRemainingTicks != 0) {
+            const int index = instruction.argument;
+            if (index < Core::MUTEX || index > Core::EMPTY || pcb->instructionRemainingTicks != 0) {
                 return ERROR;
             }
-            Core::Semaphore* semaphores[] = {&mutex, &full, &empty};
             if (instruction.type == Instruction::P) {
-                Core::wait(pcb, semaphores[instruction.argument]);
+                auto& grants = grants_[pcb];
+                Core::wait(pcb, semaphores()[index]);
+                if (pcb->state != PCB::BLOCK) ++grants[index];
             } else {
-                Core::signal(pcb, semaphores[instruction.argument]);
+                consumeGrant(index);
+                postSemaphore(pcb, index);
             }
             // P 阻塞后已取得等待资格，唤醒时必须从下一条指令继续。
             ++pcb->programCounter;

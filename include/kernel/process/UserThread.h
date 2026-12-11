@@ -11,7 +11,6 @@
 #include <vector>
 
 /**
- * 用户级线程调度器，教材 2.5/2.6 的线程与 TCB 模拟。
  *
  * 内核只看到一个 PCB；线程的 PC、剩余 COMPUTE tick 和程序由本类保存。
  * 不创建宿主 std::thread，线程切换通过 CPU::execute 的保存/恢复完成。

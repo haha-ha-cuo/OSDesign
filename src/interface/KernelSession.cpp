@@ -79,6 +79,7 @@ void KernelSession::Dispatch() {
 void KernelSession::Finish(PCB* pcb, bool error) {
     pcb->state = PCB::END;
     if (error) pcb->exitCode = -1;
+    cpu_.releaseProcessSemaphores(pcb, error);
     core_.releaseProcessMemory(*pcb);
     Record(pcb->pid, error ? "执行错误 → END；已回收内存" : "EXIT → END；已回收内存");
     if (cpu_.pcb == pcb) {
@@ -230,12 +231,9 @@ void KernelSession::Remove(int pid) {
     auto* pcb = entries_.at(pid).process.pcb;
     EraseQueue(Dispatcher::processes, [pcb](const Process& p) { return p.pcb == pcb; });
     EraseQueue(Core::blockedProcesses, [pcb](PCB* p) { return p == pcb; });
-    for (auto* semaphore : {&cpu_.mutex, &cpu_.full, &cpu_.empty}) {
-        const auto removed = std::erase(semaphore->PCBlist, pcb);
-        semaphore->value += static_cast<int>(removed);
-    }
     if (pcb->state != PCB::END) {
         pcb->state = PCB::END;
+        cpu_.releaseProcessSemaphores(pcb, true);
         core_.releaseProcessMemory(*pcb);
     }
     if (cpu_.pcb == pcb) {

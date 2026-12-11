@@ -22,6 +22,7 @@ public:
     ResourceManager(Quantities total, Policy policy);
 
     bool registerProcess(int pid, Quantities maximum);
+    // 合法但暂时不能分配的请求会入队，返回 Waiting。
     RequestResult request(int pid, std::span<const int> amounts);
     // 空值表示无效操作；成功时返回此次释放后获批的等待者。
     std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
@@ -29,6 +30,7 @@ public:
 
     // 视图在本管理器的生命周期内有效，内容随分配和释放更新。
     std::span<const int> available() const;
+    // 找不到能让所有进程顺利结束的顺序时，返回空值。
     std::optional<std::vector<int>> safeSequence() const;
     std::vector<int> detectDeadlock() const;
     // 检测模式中回收一个死锁进程的资源记录，受害 PID 取检测结果中的最大值。
