@@ -1,92 +1,99 @@
 #include "kernel/resource/ResourceManager.h"
 
-#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
 namespace {
-bool fits(std::span<const int> amounts, std::span<const int> available) {
-    return std::ranges::equal(amounts, available,
-                              [](int amount, int limit) { return amount <= limit; });
+
+bool fits(std::span<const int> amounts, std::span<const int> limit) {
+    if (amounts.size() != limit.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < amounts.size(); ++i) {
+        if (amounts[i] > limit[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool hasUnits(std::span<const int> amounts) {
-    return std::ranges::any_of(amounts, [](int amount) { return amount > 0; });
+    for (int amount : amounts) {
+        if (amount > 0) {
+            return true;
+        }
+    }
+    return false;
 }
+
 } // namespace
 
 ResourceManager::ResourceManager(Quantities total, Policy policy)
-    : policy_(policy), total_(std::move(total)), available_(total_) {
-    if (total_.empty() || std::ranges::any_of(total_, [](int amount) { return amount <= 0; })) {
-        throw std::invalid_argument("资源类型及总量无效");
+    : total_(std::move(total)), policy_(policy), available_(total_) {
+    if (total_.empty()) {
+        throw std::invalid_argument("资源总量必须为正");
+    }
+    for (int amount : total_) {
+        if (amount <= 0) {
+            throw std::invalid_argument("资源总量必须为正");
+        }
     }
 }
 
 bool ResourceManager::registerProcess(int pid, Quantities maximum) {
-    if (pid <= 0 || !validAmounts(maximum) || !fits(maximum, total_) || processes_.contains(pid)) {
+    if (pid <= 0 || !validAmounts(maximum) || !fits(maximum, total_)) {
         return false;
     }
-    processes_.emplace(pid, ProcessResources{std::move(maximum), Quantities(total_.size()), {}});
-    return true;
-}
-
-bool ResourceManager::validAmounts(std::span<const int> amounts) const {
-    return amounts.size() == total_.size() &&
-           std::ranges::none_of(amounts, [](int amount) { return amount < 0; });
+    ProcessResources process;
+    process.maximum = std::move(maximum);
+    process.allocation.resize(total_.size());
+    return processes_.try_emplace(pid, std::move(process)).second;
 }
 
 ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const int> amounts) {
     const auto entry = processes_.find(pid);
-    if (entry == processes_.end() || entry->second.pending || !validAmounts(amounts) ||
-        !hasUnits(amounts)) {
+    if (entry == processes_.end() || !validAmounts(amounts) || !hasUnits(amounts) ||
+        !entry->second.pending.empty()) {
         return RequestResult::Rejected;
     }
+
     auto& process = entry->second;
-    int highestHeld = -1;
+    std::size_t firstAllowed = 0;
     for (std::size_t i = 0; i < amounts.size(); ++i) {
-        if (amounts[i] > process.maximum[i] - process.held[i]) {
+        if (amounts[i] > process.maximum[i] - process.allocation[i]) {
             return RequestResult::Rejected;
         }
-        if (process.held[i] != 0) {
-            highestHeld = static_cast<int>(i);
+        if (process.allocation[i] > 0) {
+            firstAllowed = i + 1;
         }
     }
-    if (policy_ == Policy::Ordered &&
-        hasUnits(amounts.first(static_cast<std::size_t>(highestHeld + 1)))) {
-        return RequestResult::Rejected;
+    if (policy_ == Policy::Ordered) {
+        for (std::size_t i = 0; i < firstAllowed; ++i) {
+            if (amounts[i] > 0) {
+                return RequestResult::Rejected;
+            }
+        }
     }
-    if (canGrant(pid, amounts)) {
-        grant(process, amounts);
-        return RequestResult::Granted;
+    if (!canGrant(pid, amounts)) {
+        Quantities pending(amounts.begin(), amounts.end());
+        waiting_.push_back(pid);
+        process.pending = std::move(pending);
+        return RequestResult::Waiting;
     }
-    Quantities pending(amounts.begin(), amounts.end());
-    waiting_.push_back(pid);
-    process.pending.emplace(std::move(pending));
-    return RequestResult::Waiting;
-}
-
-bool ResourceManager::canGrant(int pid, std::span<const int> amounts) const {
-    return fits(amounts, available_) &&
-           (policy_ != Policy::Banker || safeAfter(pid, amounts).has_value());
-}
-
-void ResourceManager::grant(ProcessResources& process, std::span<const int> amounts) {
-    for (std::size_t i = 0; i < amounts.size(); ++i) {
-        const int amount = amounts[i];
-        available_[i] -= amount;
-        process.held[i] += amount;
-    }
+    grant(process, amounts);
+    return RequestResult::Granted;
 }
 
 std::optional<std::vector<int>> ResourceManager::release(int pid, std::span<const int> amounts) {
     const auto entry = processes_.find(pid);
     if (entry == processes_.end() || !validAmounts(amounts) || !hasUnits(amounts) ||
-        !fits(amounts, entry->second.held)) {
+        !fits(amounts, entry->second.allocation)) {
         return std::nullopt;
     }
     for (std::size_t i = 0; i < amounts.size(); ++i) {
-        entry->second.held[i] -= amounts[i];
-        available_[i] += amounts[i];
+        const int amount = amounts[i];
+        entry->second.allocation[i] -= amount;
+        available_[i] += amount;
     }
     return retryWaiters();
 }
@@ -96,94 +103,44 @@ std::optional<std::vector<int>> ResourceManager::removeProcess(int pid) {
     if (entry == processes_.end()) {
         return std::nullopt;
     }
-    std::erase(waiting_, pid);
-    for (std::size_t i = 0; i < total_.size(); ++i) {
-        available_[i] += entry->second.held[i];
+    for (std::size_t i = 0; i < available_.size(); ++i) {
+        available_[i] += entry->second.allocation[i];
     }
+    std::erase(waiting_, pid);
     processes_.erase(entry);
     return retryWaiters();
 }
 
-std::vector<int> ResourceManager::retryWaiters() {
-    std::vector<int> granted;
-    granted.reserve(waiting_.size());
-    for (auto waiter = waiting_.begin(); waiter != waiting_.end();) {
-        auto& process = processes_.at(*waiter);
-        if (!canGrant(*waiter, *process.pending)) {
-            ++waiter;
-            continue;
-        }
-        grant(process, *process.pending);
-        process.pending.reset();
-        granted.push_back(*waiter);
-        waiter = waiting_.erase(waiter);
-    }
-    return granted;
+std::span<const int> ResourceManager::available() const {
+    return available_;
 }
 
 std::optional<std::vector<int>> ResourceManager::safeSequence() const {
     return safeAfter(0, {});
 }
 
-std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
-                                                           std::span<const int> amounts) const {
-    // 试分配只影响 Work 和试分配进程的虚拟 Allocation。
-    auto work = available_;
-    for (std::size_t i = 0; i < amounts.size(); ++i) {
-        work[i] -= amounts[i];
-    }
-    std::vector<int> sequence;
-    for (;;) {
-        const auto before = sequence.size();
-        for (const auto& [pid, process] : processes_) {
-            if (std::ranges::find(sequence, pid) != sequence.end()) {
-                continue;
-            }
-            auto held = process.held;
-            auto need = process.maximum;
-            for (std::size_t i = 0; i < work.size(); ++i) {
-                if (pid == trialPid) {
-                    held[i] += amounts[i];
-                }
-                need[i] -= held[i];
-            }
-            if (fits(need, work)) {
-                sequence.push_back(pid);
-                for (std::size_t i = 0; i < work.size(); ++i) {
-                    work[i] += held[i];
-                }
-            }
-        }
-        if (sequence.size() == processes_.size()) {
-            return sequence;
-        }
-        if (sequence.size() == before) {
-            return std::nullopt;
-        }
-    }
-}
-
 std::vector<int> ResourceManager::detectDeadlock() const {
-    auto work = available_;
+    Quantities work = available_;
     std::vector<int> remaining;
     for (const auto& [pid, process] : processes_) {
-        // 不持有资源的进程可能在等待，但它不能阻碍其他进程完成。
-        if (hasUnits(process.held)) {
+        if (hasUnits(process.allocation)) {
             remaining.push_back(pid);
         }
     }
     for (;;) {
-        const auto removed = std::erase_if(remaining, [&](int pid) {
-            const auto& process = processes_.at(pid);
-            if (process.pending && !fits(*process.pending, work)) {
-                return false;
+        const auto before = remaining.size();
+        for (auto next = remaining.begin(); next != remaining.end();) {
+            const auto& process = processes_.at(*next);
+            if (!process.pending.empty() && !fits(process.pending, work)) {
+                ++next;
+                continue;
             }
             for (std::size_t i = 0; i < work.size(); ++i) {
-                work[i] += process.held[i];
+                work[i] += process.allocation[i];
             }
-            return true;
-        });
-        if (removed == 0) {
+            next = remaining.erase(next);
+        }
+        if (remaining.size() == before) {
             return remaining;
         }
     }
@@ -199,4 +156,98 @@ std::optional<ResourceManager::Recovery> ResourceManager::recoverOne() {
     }
     const int victim = deadlocked.back();
     return Recovery{victim, removeProcess(victim).value()};
+}
+
+bool ResourceManager::validAmounts(std::span<const int> amounts) const {
+    if (amounts.size() != total_.size()) {
+        return false;
+    }
+    for (int amount : amounts) {
+        if (amount < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ResourceManager::canGrant(int pid, std::span<const int> amounts) const {
+    if (!fits(amounts, available_)) {
+        return false;
+    }
+    if (policy_ == Policy::Banker) {
+        return safeAfter(pid, amounts).has_value();
+    }
+    return true;
+}
+
+void ResourceManager::grant(ProcessResources& process, std::span<const int> amounts) {
+    for (std::size_t i = 0; i < amounts.size(); ++i) {
+        const int amount = amounts[i];
+        available_[i] -= amount;
+        process.allocation[i] += amount;
+    }
+}
+
+std::vector<int> ResourceManager::retryWaiters() {
+    std::vector<int> granted;
+    granted.reserve(waiting_.size());
+    for (auto waiter = waiting_.begin(); waiter != waiting_.end();) {
+        auto& process = processes_.at(*waiter);
+        if (!canGrant(*waiter, process.pending)) {
+            ++waiter;
+            continue;
+        }
+        grant(process, process.pending);
+        process.pending.clear();
+        granted.push_back(*waiter);
+        waiter = waiting_.erase(waiter);
+    }
+    return granted;
+}
+
+std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
+                                                           std::span<const int> trial) const {
+    // 试分配只改副本，只有找到安全序列后才提交本次申请。
+    Quantities work = available_;
+    for (std::size_t i = 0; i < trial.size(); ++i) {
+        work[i] -= trial[i];
+    }
+    std::vector<int> remaining;
+    for (const auto& [pid, process] : processes_) {
+        remaining.push_back(pid);
+    }
+    std::vector<int> sequence;
+    while (!remaining.empty()) {
+        const auto before = remaining.size();
+        for (auto next = remaining.begin(); next != remaining.end();) {
+            const int pid = *next;
+            const auto& process = processes_.at(pid);
+            auto allocation = process.allocation;
+            if (pid == trialPid) {
+                for (std::size_t i = 0; i < trial.size(); ++i) {
+                    allocation[i] += trial[i];
+                }
+            }
+            bool canFinish = true;
+            for (std::size_t i = 0; i < work.size(); ++i) {
+                if (process.maximum[i] - allocation[i] > work[i]) {
+                    canFinish = false;
+                    break;
+                }
+            }
+            if (!canFinish) {
+                ++next;
+                continue;
+            }
+            for (std::size_t i = 0; i < work.size(); ++i) {
+                work[i] += allocation[i];
+            }
+            sequence.push_back(pid);
+            next = remaining.erase(next);
+        }
+        if (remaining.size() == before) {
+            return std::nullopt;
+        }
+    }
+    return sequence;
 }

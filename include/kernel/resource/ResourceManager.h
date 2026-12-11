@@ -27,7 +27,8 @@ public:
     std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
     std::optional<std::vector<int>> removeProcess(int pid);
 
-    std::span<const int> available() const { return available_; }
+    // 视图在本管理器的生命周期内有效，内容随分配和释放更新。
+    std::span<const int> available() const;
     std::optional<std::vector<int>> safeSequence() const;
     std::vector<int> detectDeadlock() const;
     // 检测模式中回收一个死锁进程的资源记录，受害 PID 取检测结果中的最大值。
@@ -36,18 +37,18 @@ public:
 private:
     struct ProcessResources {
         Quantities maximum;
-        Quantities held;
-        std::optional<Quantities> pending;
+        Quantities allocation;
+        Quantities pending;
     };
 
     bool validAmounts(std::span<const int> amounts) const;
     bool canGrant(int pid, std::span<const int> amounts) const;
-    std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> amounts) const;
     void grant(ProcessResources& process, std::span<const int> amounts);
     std::vector<int> retryWaiters();
+    std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> trial) const;
 
-    Policy policy_;
     Quantities total_;
+    Policy policy_;
     Quantities available_;
     std::map<int, ProcessResources> processes_;
     std::deque<int> waiting_;

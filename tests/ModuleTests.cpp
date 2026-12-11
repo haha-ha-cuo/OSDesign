@@ -56,6 +56,63 @@ void testPagingAndSegmentation() {
             "分段读写、越界检查或回收错误");
 }
 
+void testDemandPaging() {
+    using enum MemoryManager::AccessStatus;
+    MemoryManager memory(
+        {8, MemoryManager::Layout::DemandPaged, MemoryManager::Placement::FirstFit, 4});
+    require(memory.allocate(1, 11) && memory.partitions().size() == 1 &&
+                memory.partitions().front().pid == 0 && memory.inspect(1, 1).status == PageFault &&
+                memory.inspect(1, 11).status == Invalid && !memory.handleFault(1, 11),
+            "请求分页应先保留逻辑地址，并区分缺页与末页越界");
+    require(memory.handleFault(1, 1) && memory.read(1, 1) == 0 && memory.write(1, 1, 42) &&
+                memory.inspect(1, 1).status == Resident && !memory.handleFault(1, 1) &&
+                memory.handleFault(1, 4) && memory.read(1, 1) == 42,
+            "首次访问应调入页帧，驻留访问应直接命中");
+    require(memory.handleFault(1, 8) && memory.read(1, 8) == 0 &&
+                memory.inspect(1, 1).status == PageFault && memory.handleFault(1, 1) &&
+                memory.translate(1, 1) == 5 && memory.read(1, 1) == 42,
+            "FIFO 置换后应从后备存储恢复修改过的页面");
+    require(memory.release(1) && memory.partitions().size() == 1 &&
+                memory.partitions().front().units == 8 && memory.allocate(2, 4) &&
+                memory.handleFault(2, 1) && memory.read(2, 1) == 0,
+            "退出后应回收页帧、后备数据与 FIFO 记录");
+}
+
+void testDemandSegmentation() {
+    using enum MemoryManager::AccessStatus;
+    MemoryManager memory({8, MemoryManager::Layout::DemandSegmented});
+    require(
+        memory.allocateSegments(1, std::array{5, 3, 5}) &&
+            !memory.allocateSegments(2, std::array{9}) && memory.partitions().front().pid == 0 &&
+            memory.inspect(1, 4, 0).status == SegmentFault &&
+            memory.inspect(1, 3, 1).status == Invalid && memory.inspect(1, 0, 3).status == Invalid,
+        "请求分段应延迟分配，并先检查段号和段内偏移");
+    require(memory.handleFault(1, 4, 0) && memory.write(1, 4, 57, 0) &&
+                memory.handleFault(1, 0, 1) && memory.translate(1, 0, 1) == 5 &&
+                memory.inspect(1, 0, 1).status == Resident && !memory.handleFault(1, 0, 1) &&
+                memory.handleFault(1, 4, 2) && memory.read(1, 4, 2) == 0 &&
+                memory.inspect(1, 4, 0).status == SegmentFault,
+            "内存不足时应换出旧段，调入的新段应有连续空间");
+    require(memory.handleFault(1, 4, 0) && memory.read(1, 4, 0) == 57 &&
+                memory.inspect(1, 0, 1).status == SegmentFault &&
+                memory.inspect(1, 4, 2).status == SegmentFault && memory.release(1) &&
+                memory.partitions().size() == 1 && memory.partitions().front().units == 8,
+            "大段应能置换多个旧段，并恢复先前写入的数据");
+
+    MemoryManager fragmented({10, MemoryManager::Layout::DemandSegmented});
+    for (int pid : {1, 2, 3, 4}) {
+        const int length = pid % 2 == 0 ? 3 : 2;
+        require(fragmented.allocateSegments(pid, std::array{length}) &&
+                    fragmented.handleFault(pid, 0),
+                "碎片场景应先占满内存");
+    }
+    require(fragmented.release(1) && fragmented.release(3) &&
+                fragmented.allocateSegments(5, std::array{4}) && fragmented.handleFault(5, 0) &&
+                fragmented.translate(5, 3) == 3 &&
+                fragmented.inspect(2, 0).status == SegmentFault && fragmented.translate(4, 0) == 7,
+            "分散空闲块不足以容纳整段，应置换后合并出足够的连续空间");
+}
+
 void testSwap() {
     MemoryManager memory(
         {12, MemoryManager::Layout::Partitioned, MemoryManager::Placement::FirstFit, 1, 6});
@@ -71,20 +128,29 @@ void testSwap() {
             "退出时应释放交换记录或驻留内存");
 }
 
-void testSharedMemoryAndMailbox() {
-    using enum IpcManager::Status;
+void testSharedMemory() {
     IpcManager ipc;
     require(ipc.registerProcess(1) && ipc.registerProcess(2) && ipc.registerProcess(3) &&
                 ipc.createShared(1, "shared", 2) && !ipc.createShared(2, "shared", 1) &&
                 !ipc.writeShared(2, "shared", 0, 77) && ipc.attachShared(2, "shared") &&
                 ipc.writeShared(1, "shared", 1, 42) && ipc.readShared(2, "shared", 1) == 42 &&
-                !ipc.readShared(2, "shared", -1) && !ipc.readShared(2, "shared", 2),
+                ipc.readShared(2, "shared", 1) == 42 && ipc.writeShared(2, "shared", 0, 17) &&
+                ipc.readShared(1, "shared", 0) == 17 && !ipc.readShared(2, "shared", -1) &&
+                !ipc.readShared(2, "shared", 2),
             "共享区关联、读写或越界检查错误");
     require(ipc.removeProcess(1) && ipc.readShared(2, "shared", 1) == 42 &&
-                ipc.detachShared(2, "shared") && !ipc.attachShared(3, "shared") &&
-                ipc.createShared(3, "shared", 1) && ipc.readShared(3, "shared", 0) == 0,
+                !ipc.attachShared(1, "shared") && ipc.detachShared(2, "shared") &&
+                !ipc.attachShared(3, "shared") && ipc.createShared(3, "shared", 1) &&
+                ipc.readShared(3, "shared", 0) == 0,
             "共享区应在最后一个引用解除时回收");
+}
 
+void testMailbox() {
+    using enum IpcManager::Status;
+    IpcManager ipc;
+    require(ipc.registerProcess(1) && ipc.registerProcess(2) && ipc.registerProcess(3) &&
+                ipc.removeProcess(1),
+            "没有接收过消息的进程也应能登记和注销");
     require(ipc.receive(2).status == WouldBlock && ipc.send(2, 2, 11) && ipc.send(3, 2, 22) &&
                 !ipc.send(1, 2, 33) && !ipc.send(2, 1, 44),
             "邮箱应报告空队列并拒绝向已退出 PID 发送或由其发送");
@@ -95,6 +161,9 @@ void testSharedMemoryAndMailbox() {
                 second.value->senderPid == 3 && second.value->value == 22 &&
                 ipc.receive(2).status == WouldBlock && ipc.receive(1).status == Invalid,
             "邮箱应按 FIFO 顺序恰好交付一次");
+    require(ipc.send(3, 2, 99) && ipc.removeProcess(2) && ipc.receive(2).status == Invalid &&
+                ipc.registerProcess(2) && ipc.receive(2).status == WouldBlock,
+            "重新登记同一个 PID 后应从空邮箱开始");
 }
 
 void testPipes() {
@@ -111,8 +180,9 @@ void testPipes() {
                 ipc.readPipe(pipe, 1).value == 1 && ipc.readPipe(pipe, 1).status == WouldBlock,
             "有写者时空管应等待，满管应拒绝本次写入");
     require(ipc.writePipe(pipe, 3, 2) == Done && ipc.removeProcess(3) &&
-                ipc.readPipe(pipe, 1).value == 2 && ipc.readPipe(pipe, 1).status == EndOfFile &&
-                ipc.closePipe(pipe, 1, Read) && ipc.readPipe(pipe, 1).status == Invalid,
+                !ipc.sharePipe(pipe, 1, 3, Read) && ipc.readPipe(pipe, 1).value == 2 &&
+                ipc.readPipe(pipe, 1).status == EndOfFile && ipc.closePipe(pipe, 1, Read) &&
+                ipc.readPipe(pipe, 1).status == Invalid,
             "最后一个写端关闭后应先读尽缓冲区再返回 EOF");
     const int another = ipc.createPipe(1, 2, 1).value();
     require(ipc.closePipe(another, 1, Read) && ipc.writePipe(another, 2, 7) == NoReaders,
@@ -170,8 +240,11 @@ int main() {
     try {
         testPartitionPlacement();
         testPagingAndSegmentation();
+        testDemandPaging();
+        testDemandSegmentation();
         testSwap();
-        testSharedMemoryAndMailbox();
+        testSharedMemory();
+        testMailbox();
         testPipes();
         testOrderedAndBanker();
         testDeadlockRecovery();

@@ -24,17 +24,15 @@
 
 ## 通信、死锁与内存模块
 
-接口在 `include/kernel/`，实现在 `src/kernel/`，按职责划分：
-
-| 模块 | 已实现 | 调用方式 |
+| 模块 | 实现内容 | 调用方式 |
 | --- | --- | --- |
-| `ipc/IpcManager` | 共享区关联与回收、FIFO 邮箱、定长管道及端点关闭 | 从 `Core::ipc` 调用；进程创建时登记，退出时清理引用。空邮箱、空管道和满管道返回 `WouldBlock` 供调用方重试 |
-| `resource/ResourceManager` | 有序申请、银行家算法、死锁检测，以及选择受害者并回收其资源 | 终端 `resource` 直接调用；`recover` 终止选出的受害进程，进程结束时回收资源记录 |
-| `memory/MemoryManager` | 首次／最佳适应、分页、分段、动态分区换入换出 | 默认运行仍经 `Dram` 使用首次适应；其他内存模式可分别配置并独立运行 |
+| `ipc/IpcManager` | FIFO 邮箱、具名共享内存、有界管道与端点管理 | 直接调用 `Core::ipc`，或使用终端 `ipc`、`pipe` 命令。进程创建时登记，退出时清理引用。 |
+| `resource/ResourceManager` | 有序申请、银行家算法、死锁检测和资源回收 | 通过 C++ 接口或终端 `resource` 命令操作。终端 `recover` 会终止选出的受害进程，进程结束时清理其资源记录。 |
+| `memory/MemoryManager` | 首次适应与最佳适应、常规分页和分段、请求分页和分段、整进程交换 | `Dram` 为进程分配与回收私有内存，默认使用首次适应。`memlab` 可独立实验常规布局和交换，请求式布局通过 C++ 接口调用。 |
 
-现有指令程序继续使用 `ACCESS`、`WRITE` 访问原共享缓冲区。具名共享区、邮箱、管道和资源请求
-可由终端 `ipc`、`pipe`、`resource` 操作；尚未扩展指令集或接入 PCB 调度等待队列。可用
-`ctest --test-dir build -R ModuleTests --output-on-failure` 单独验证这些模块。
+指令 `ACCESS` 和 `WRITE` 继续访问共享缓冲区。IPC 的 `WouldBlock` 和资源申请的 `Waiting` 由调用方处理，尚未接入 PCB 调度等待队列。
+使用 `ctest --test-dir build -R ModuleTests --output-on-failure` 可单独验证三个模块。
+教材章节、缺页和缺段的调用方法见 [课程设计方案](操作系统模拟系统课程设计方案.md)。
 `docs/` 中的旧设计文档与流程图保留作参考。
 
 ## 技术栈
