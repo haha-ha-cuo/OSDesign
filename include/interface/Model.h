@@ -75,8 +75,7 @@ struct FileEntry {
     std::string kind; // 目录、程序、文本
     int size = 0;
     std::string content;
-    std::string allocation; // 连续、链接、索引
-    std::string blocks; // 内核返回的起始块或索引块
+    std::string blocks; // 文件索引块号
     std::string access; // 读写、只读
 };
 
@@ -124,7 +123,6 @@ struct AppState {
     int memoryTotalUnits = Dram::privateMemoryUnits;
 
     std::unique_ptr<FileSystem> files = std::make_unique<FileSystem>();
-    FileAllocation defaultFileAllocation = FileAllocation::Indexed;
     // 仅供渲染的文件系统快照，由 RefreshFileState 更新。
     std::map<std::string, std::vector<FileEntry>> directories;
     std::unique_ptr<MemoryManager> memoryLab;
@@ -195,7 +193,6 @@ bool DeleteFile(AppState& state, std::string_view path, std::string& error);
 bool SaveFileContent(AppState& state, std::string_view path, const std::vector<std::string>& lines,
                      std::string& error);
 const char* FileStatusText(FileSystem::Status status);
-const char* FileAllocationText(FileAllocation method);
 void RefreshFileState(AppState& state);
 FileSystem::Status ReadFileContent(AppState& state, const std::string& path, std::string& content);
 FileSystem::Status WriteFileContent(AppState& state, const std::string& path,

@@ -87,13 +87,13 @@ AppState MakeDemoState() {
         if (!input) throw std::runtime_error(std::string("无法读取示例：") + name);
         const std::string content(std::istreambuf_iterator<char>(input), {});
         const std::string path = std::string("/examples/") + name;
-        check(state.files->create(path, 0, FileAllocation::Indexed));
+        check(state.files->create(path, 0));
         check(WriteFileContent(state, path, content));
     }
-    check(state.files->create("/examples/README.txt", 0, FileAllocation::Linked));
+    check(state.files->create("/examples/README.txt", 0));
     check(WriteFileContent(state, "/examples/README.txt",
                            "OSDesign 示例程序\n程序内容由内核指令解析器加载。"));
-    check(state.files->create("/home/student/notes.txt", 0, FileAllocation::Linked));
+    check(state.files->create("/home/student/notes.txt", 0));
     check(WriteFileContent(state, "/home/student/notes.txt", "OSDesign 实验记录"));
     check(state.files->chmod("/home/student/notes.txt", 0, 4, 4));
     RefreshFileState(state);

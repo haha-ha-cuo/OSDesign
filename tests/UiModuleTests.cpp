@@ -19,8 +19,7 @@ void LastContains(const AppState& state, const std::string& text) {
 }
 void Program(AppState& state, const std::string& path, const std::string& source) {
     state.files->mkdir("/examples", 0);
-    Require(state.files->create(path, 0, FileAllocation::Indexed) == FileSystem::Status::Ok,
-            "程序文件创建失败");
+    Require(state.files->create(path, 0) == FileSystem::Status::Ok, "程序文件创建失败");
     Require(WriteFileContent(state, path, source) == FileSystem::Status::Ok, "程序文件写入失败");
     RefreshFileState(state);
 }
@@ -82,10 +81,7 @@ void TestFilesAndEditor() {
     Require(content == "aZc", "不可用记录命令修改了文件");
     Command(state, "fs df");
     LastContains(state, "free=" + std::to_string(state.files->freeBlocks()));
-    Command(state, "fs alloc contiguous");
-    Require(CreateFile(state, "/examples", "contig.txt", false, error), error);
-    state.files->stat("/examples/contig.txt", 0, info);
-    Require(info.method == FileAllocation::Contiguous, "分配方式设置未进入内核");
+    Require(CreateFile(state, "/examples", "indexed.txt", false, error), error);
     Command(state, "disk sstf 50 10 60 20");
     LastContains(state, "order=[60, 20, 10] distance=60");
     Command(state, "help thread");
@@ -231,7 +227,7 @@ void TestMemoryAndReset() {
     Require(state.terminalLines.back().error, "分段越界未返回错误");
     Command(state, "ipc send 1 wrong 4");
     Require(state.terminalLines.back().error, "无效参数被默认为成功");
-    Command(state, "fs create /notes linked");
+    Command(state, "fs create /notes");
     Command(state, "fs write /notes 0 preserved");
     ResetProcessSimulation(state, SchedulePolicy::Rr, 2);
     std::string content;

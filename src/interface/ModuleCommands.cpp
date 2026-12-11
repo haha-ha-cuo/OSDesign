@@ -70,12 +70,6 @@ const char* IpcStatus(IpcManager::Status status) {
     }
     return "Invalid";
 }
-FileAllocation Allocation(const std::string& name) {
-    if (name == "contiguous") return FileAllocation::Contiguous;
-    if (name == "linked") return FileAllocation::Linked;
-    if (name == "indexed") return FileAllocation::Indexed;
-    throw std::invalid_argument("分配方式：contiguous / linked / indexed");
-}
 std::string Path(AppState& state, Arguments& args) {
     return NormalizePath(state.terminalPwd, args.word());
 }
@@ -98,13 +92,6 @@ void FileCommand(AppState& state, Arguments& args) {
     }
     if (op == "cache" || op == "sync" || op == "readrec" || op == "writerec") {
         throw std::invalid_argument("当前内核不支持缓存统计、缓存同步和定长记录读写");
-    }
-    if (op == "alloc") {
-        const auto method = Allocation(args.word());
-        args.end();
-        state.defaultFileAllocation = method;
-        Result(state, true);
-        return;
     }
     if (op == "access") {
         const int pid = args.number();
@@ -146,7 +133,6 @@ void FileCommand(AppState& state, Arguments& args) {
         }
         AppendTerminal(state,
                        "inode=" + std::to_string(info.ino) + " size=" + std::to_string(info.size) +
-                           " method=" + FileAllocationText(info.method) +
                            " links=" + std::to_string(info.linkCount) +
                            " mode=" + std::to_string(info.ownerMode) + "/" +
                            std::to_string(info.otherMode) + " start=" + std::to_string(info.start) +
@@ -154,9 +140,8 @@ void FileCommand(AppState& state, Arguments& args) {
         return;
     }
     if (op == "create") {
-        const auto method = args.hasMore() ? Allocation(args.word()) : state.defaultFileAllocation;
         args.end();
-        status = fs.create(path, 0, method);
+        status = fs.create(path, 0);
     } else if (op == "mkdir" || op == "rm" || op == "rmdir") {
         args.end();
         status = op == "mkdir" ? fs.mkdir(path, 0)
@@ -498,8 +483,8 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
         return;
     }
     for (const auto* line :
-         {"fs df | alloc <contiguous|linked|indexed>",
-          "fs mkdir|rmdir|rm|cat|stat|truncate <路径>；fs create <路径> [分配方式]",
+         {"fs df",
+          "fs mkdir|rmdir|rm|cat|stat|truncate <路径>；fs create <路径>",
           "fs write <路径> <偏移> <文本>；当前内核不支持缓存统计、缓存同步和定长记录读写",
           "fs link <源路径> <新路径>；fs chmod <路径> <所有者权限0-7> <其他权限0-7>",
           "fs access <PID> <路径> <r|w|rw>；文件操作默认使用内核系统控制台 PID 0",

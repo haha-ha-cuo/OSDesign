@@ -6,9 +6,8 @@
 
 class PCB;
 
-// 教材 8.3.1 的文件类型与第 9 章的物理组织方式，FCB 和 FileSystem 共用。
+// 教材 8.3.1 的文件类型；文件内容统一采用索引结构组织。
 enum class FileType { Free, File, Directory };
-enum class FileAllocation { Contiguous, Linked, Indexed };
 
 /**
  * 文件控制块。目录/索引节点中的持久元数据由 FileSystem::Inode 保存；
@@ -22,7 +21,6 @@ public:
     std::string name;
     std::string path;
     FileType type = FileType::Free;
-    FileAllocation allocation = FileAllocation::Indexed;
     int size = 0;
     int startBlock = -1;
     int blockCount = 0;

@@ -106,8 +106,7 @@ FileSystem::Status FileSystem::resolveParent(const std::string& path, int pid, i
     if (status != Status::Ok) return status;
     return inodes_[parent].type == NodeType::Directory ? Status::Ok : Status::NotDirectory;
 }
-FileSystem::Status FileSystem::allocInode(NodeType type, int pid, AllocMethod method,
-                                          int recordLength, int& ino) {
+FileSystem::Status FileSystem::allocInode(NodeType type, int pid, int recordLength, int& ino) {
     for (int candidate = 1; candidate < INODE_COUNT; ++candidate) {
         if (inodeUsed_.test(candidate)) continue;
         inodeUsed_.set(candidate);
@@ -116,7 +115,6 @@ FileSystem::Status FileSystem::allocInode(NodeType type, int pid, AllocMethod me
         value = Inode{};
         value.type = type;
         value.ownerPid = pid;
-        value.method = method;
         value.recordLength = recordLength;
         value.linkCount = 1;
         return Status::Ok;
@@ -147,51 +145,19 @@ int FileSystem::allocOne() {
     }
     return INVALID;
 }
-int FileSystem::allocRun(int count) {
-    for (int start = DATA_FIRST; start + count <= BLOCK_COUNT; ++start) {
-        bool free = true;
-        for (int offset = 0; offset < count; ++offset)
-            if (blockUsed_.test(start + offset)) free = false;
-        if (!free) continue;
-        for (int offset = 0; offset < count; ++offset)
-            blockUsed_.set(start + offset);
-        return start;
-    }
-    return INVALID;
-}
 FileSystem::Status FileSystem::ensureBlocks(Inode& value, int needed) {
     if (needed <= value.blockCount) return Status::Ok;
     const int ino = static_cast<int>(&value - inodes_.data());
     const int extra = needed - value.blockCount;
-    if (value.method == AllocMethod::Contiguous) {
-        if (value.blockCount == 0) {
-            const int start = allocRun(needed);
-            if (start == INVALID) return Status::NotEnoughContiguous;
-            value.start = start;
-            for (int block = start; block < start + needed; ++block)
-                blocksOf_[ino].push_back(block);
-            value.blockCount = needed;
-            return Status::Ok;
-        }
-        for (int block = value.start + value.blockCount; block < value.start + needed; ++block)
-            if (blockUsed_.test(block)) return Status::NotEnoughContiguous;
-        for (int block = value.start + value.blockCount; block < value.start + needed; ++block) {
-            blockUsed_.set(block);
-            blocksOf_[ino].push_back(block);
-        }
-        value.blockCount = needed;
-        return Status::Ok;
-    }
-    const int indexNeeded =
-        value.method == AllocMethod::Indexed && value.indexBlock == INVALID ? 1 : 0;
+    // 单级索引：每个文件一个索引块，索引块号存在 inode，blocksOf_ 记录索引块和数据块。
+    const int indexNeeded = value.indexBlock == INVALID ? 1 : 0;
     if (freeBlocks() < extra + indexNeeded) return Status::NoSpace;
     if (indexNeeded != 0) {
         value.indexBlock = allocOne();
         blocksOf_[ino].push_back(value.indexBlock);
     }
-    for (int count = 0; count < extra; ++count) {
+    for (int logical = value.blockCount; logical < needed; ++logical) {
         const int block = allocOne();
-        if (block == INVALID) return Status::NoSpace;
         if (value.start == INVALID) value.start = block;
         blocksOf_[ino].push_back(block);
     }
@@ -217,8 +183,7 @@ FileSystem::Status FileSystem::writeAt(Inode& value, std::size_t offset, std::st
     value.size = static_cast<int>(content.size());
     return Status::Ok;
 }
-FileSystem::Status FileSystem::create(const std::string& path, int pid, AllocMethod method,
-                                      int recordLength) {
+FileSystem::Status FileSystem::create(const std::string& path, int pid, int recordLength) {
     int parent = INVALID;
     std::string leaf;
     Status status = resolveParent(path, pid, parent, leaf);
@@ -226,7 +191,7 @@ FileSystem::Status FileSystem::create(const std::string& path, int pid, AllocMet
     if (dirFind(parent, leaf) != INVALID) return Status::Exists;
     if (!canAccess(inodes_[parent], pid, Access::Write)) return Status::PermissionDenied;
     int ino = INVALID;
-    status = allocInode(NodeType::File, pid, method, recordLength, ino);
+    status = allocInode(NodeType::File, pid, recordLength, ino);
     if (status != Status::Ok) return status;
     inodes_[ino].parent = parent;
     status = dirAdd(parent, leaf, ino);
@@ -241,7 +206,7 @@ FileSystem::Status FileSystem::mkdir(const std::string& path, int pid) {
     if (dirFind(parent, leaf) != INVALID) return Status::Exists;
     if (!canAccess(inodes_[parent], pid, Access::Write)) return Status::PermissionDenied;
     int ino = INVALID;
-    status = allocInode(NodeType::Directory, pid, AllocMethod::Indexed, 0, ino);
+    status = allocInode(NodeType::Directory, pid, 0, ino);
     if (status != Status::Ok) return status;
     inodes_[ino].parent = parent;
     status = dirAdd(parent, leaf, ino);
@@ -350,7 +315,6 @@ FileSystem::Status FileSystem::statInode(int ino, Stat& out) const {
     out = Stat{};
     out.ino = ino;
     out.type = value->type;
-    out.method = value->method;
     out.size = value->size;
     out.linkCount = value->linkCount;
     out.openCount = value->openCount;

@@ -18,13 +18,16 @@ set(OSDESIGN_SOURCES
         src/kernel/core/CPU.cpp
         src/kernel/core/Core.cpp
         src/kernel/core/IO.cpp
-        src/kernel/fs/FileSystem.cpp
         src/kernel/memory/Dram.cpp
         src/kernel/process/Dispatcher.cpp
         src/kernel/process/FCB.cpp
         src/kernel/process/Process.cpp
         src/kernel/process/UserThread.cpp
         src/kernel/program/Instruction.cpp
+        include/kernel/fs/FileSystem.h
+        src/kernel/disk/Disk.cpp
+        include/kernel/disk/Disk.h
+        src/kernel/fs/FileSystem.cpp
 )
 
 add_library(osdesign_modules STATIC
@@ -36,6 +39,8 @@ target_include_directories(osdesign_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/
 
 add_library(osdesign_kernel STATIC ${OSDESIGN_SOURCES})
 target_include_directories(osdesign_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(osdesign_kernel PUBLIC
+        OSDESIGN_DISK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/disk")
 target_link_libraries(osdesign_kernel PUBLIC osdesign_modules)
 
 add_library(osdesign_interface STATIC
@@ -66,7 +71,7 @@ target_compile_definitions(OSDesign PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests UserThreadTests)
+    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests UserThreadTests DiskTests)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
         target_link_libraries(${test_name} PRIVATE osdesign_kernel)

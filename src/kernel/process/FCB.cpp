@@ -32,7 +32,6 @@ FileSystem::Status FileSystem::open(const std::string& path, PCB* owner, bool re
     fresh->ownerPid = pid;
     fresh->name = fresh->path = path;
     fresh->type = FileType::File;
-    fresh->allocation = value.method;
     fresh->size = value.size;
     fresh->startBlock = value.start;
     fresh->blockCount = value.blockCount;

@@ -14,7 +14,6 @@ const char* FileStatusText(FileSystem::Status status) {
         case FileSystem::Status::IsDirectory: return "IsDirectory";
         case FileSystem::Status::NotEmpty: return "NotEmpty";
         case FileSystem::Status::NoSpace: return "NoSpace";
-        case FileSystem::Status::NotEnoughContiguous: return "NotEnoughContiguous";
         case FileSystem::Status::NameTooLong: return "NameTooLong";
         case FileSystem::Status::InvalidName: return "InvalidName";
         case FileSystem::Status::PermissionDenied: return "PermissionDenied";
@@ -28,15 +27,6 @@ const char* FileStatusText(FileSystem::Status status) {
         case FileSystem::Status::LinkLoop: return "LinkLoop";
     }
     return "Unknown";
-}
-
-const char* FileAllocationText(FileAllocation method) {
-    switch (method) {
-        case FileAllocation::Contiguous: return "contiguous";
-        case FileAllocation::Linked: return "linked";
-        case FileAllocation::Indexed: return "indexed";
-    }
-    return "unknown";
 }
 
 FileSystem::Status ReadFileContent(AppState& state, const std::string& path, std::string& content) {
@@ -75,14 +65,7 @@ void RefreshFileState(AppState& state) {
             entry.name = child.name;
             entry.directory = info.type == FileType::Directory;
             entry.size = info.size;
-            entry.allocation = FileAllocationText(info.method);
-            if (info.method == FileAllocation::Contiguous)
-                entry.blocks = "起始 " + std::to_string(info.start) + "，共 " +
-                               std::to_string(info.blockCount) + " 块";
-            else if (info.method == FileAllocation::Linked)
-                entry.blocks = "链首 " + std::to_string(info.start);
-            else
-                entry.blocks = "索引块 " + std::to_string(info.indexBlock);
+            entry.blocks = "索引块 " + std::to_string(info.indexBlock);
             entry.access =
                 "权限 " + std::to_string(info.ownerMode) + "/" + std::to_string(info.otherMode);
             const auto fullPath = JoinPath(path, child.name);
@@ -116,8 +99,7 @@ bool CreateFile(AppState& state, std::string_view directory, std::string name, b
         return false;
     }
     const auto path = JoinPath(directory, name);
-    const auto status = directoryEntry ? state.files->mkdir(path, 0)
-                                       : state.files->create(path, 0, state.defaultFileAllocation);
+    const auto status = directoryEntry ? state.files->mkdir(path, 0) : state.files->create(path, 0);
     RefreshFileState(state);
     if (status != FileSystem::Status::Ok) {
         error = FileStatusText(status);

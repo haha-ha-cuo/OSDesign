@@ -11,7 +11,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-/** 内存模拟文件系统：目录、inode、打开表、三种分配方式与磁盘调度。 */
+/** 内存模拟文件系统：目录、索引节点、打开表、单级索引与磁盘调度。 */
 class FileSystem {
 public:
     static constexpr int BLOCK_SIZE = 1024;
@@ -22,7 +22,6 @@ public:
     static constexpr int INVALID = -1;
     static constexpr int DATA_FIRST = 7;
     using NodeType = FileType;
-    using AllocMethod = FileAllocation;
     enum class Access { Read, Write, Execute };
     enum class DiskAlgorithm { FCFS, SSTF, SCAN };
     enum class Status {
@@ -33,7 +32,6 @@ public:
         IsDirectory,
         NotEmpty,
         NoSpace,
-        NotEnoughContiguous,
         NameTooLong,
         InvalidName,
         PermissionDenied,
@@ -55,7 +53,6 @@ public:
         int linkCount = 0;
         int openCount = 0;
         bool unlinked = false;
-        AllocMethod method = AllocMethod::Indexed;
         int start = INVALID;
         int blockCount = 0;
         int indexBlock = INVALID;
@@ -69,7 +66,6 @@ public:
     struct Stat {
         int ino = 0;
         NodeType type = NodeType::Free;
-        AllocMethod method = AllocMethod::Indexed;
         int size = 0;
         int linkCount = 0;
         int openCount = 0;
@@ -93,7 +89,7 @@ public:
     Status list(const std::string& path, int pid, std::vector<DirEntry>& out);
     Status chdir(const std::string& path, int pid);
     Status getcwd(int pid, std::string& out);
-    Status create(const std::string& path, int pid, AllocMethod method, int recordLength = 0);
+    Status create(const std::string& path, int pid, int recordLength = 0);
     Status unlink(const std::string& path, int pid);
     Status open(const std::string& path, PCB* owner, bool read, bool write, FCB*& handle);
     Status close(FCB* handle, PCB* owner);
@@ -118,12 +114,11 @@ private:
     int dirFind(int dirIno, std::string_view name) const;
     Status dirAdd(int dirIno, const std::string& name, int childIno);
     Status dirRemove(int dirIno, std::string_view name);
-    Status allocInode(NodeType type, int pid, AllocMethod method, int recordLength, int& ino);
+    Status allocInode(NodeType type, int pid, int recordLength, int& ino);
     void releaseInode(int ino);
     Status ensureBlocks(Inode& value, int needed);
     void freeInodeBlocks(int ino);
     int allocOne();
-    int allocRun(int count);
     Status readAt(const Inode& value, std::size_t offset, std::size_t count,
                   std::string& out) const;
     Status writeAt(Inode& value, std::size_t offset, std::string_view data);

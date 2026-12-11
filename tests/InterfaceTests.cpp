@@ -306,7 +306,7 @@ interface::AppState MakeRrState(int quantum) {
     state.running = false;
     state.timeQuantum = quantum;
     state.files->mkdir("/examples", 0);
-    state.files->create("/examples/fcfs_cpu.txt", 0, FileAllocation::Indexed);
+    state.files->create("/examples/fcfs_cpu.txt", 0);
     Require(interface::WriteFileContent(state, "/examples/fcfs_cpu.txt", "COMPUTE 1000\nEXIT 0") ==
                 FileSystem::Status::Ok,
             "测试程序写入失败");

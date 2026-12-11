@@ -14,8 +14,7 @@ void Require(bool value, const std::string& message) {
 int Create(interface::AppState& state, const std::string& source) {
     state.files->mkdir("/examples", 0);
     state.files->unlink("/examples/program.txt", 0);
-    Require(state.files->create("/examples/program.txt", 0, FileAllocation::Indexed) ==
-                FileSystem::Status::Ok,
+    Require(state.files->create("/examples/program.txt", 0) == FileSystem::Status::Ok,
             "测试文件创建失败");
     Require(interface::WriteFileContent(state, "/examples/program.txt", source) ==
                 FileSystem::Status::Ok,

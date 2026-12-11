@@ -8,8 +8,8 @@
 | 创建、结束进程 | Core::createProcess、loadProgram、releaseProcessMemory | 创建失败显示原因；退出回收内存、IPC、资源记录 |
 | CPU 曲线、内存百分比 | PCB::CPUTime、Dram::memoryPartitions | 采样从实际 tick 开始，内存按实际分配单元计算 |
 | 文件浏览器、创建、删除、编辑、预览、运行 | FileSystem 的 list/stat/open/read/write/mkdir/rmdir/unlink | 目录快照仅供渲染，修改经内核执行后刷新；程序标签由已有指令解析器判定 |
-| 文件大小、权限、数据位置、磁盘容量 | FileSystem::Stat、freeBlocks、BLOCK_SIZE/BLOCK_COUNT | 删除写死的块号、128 B 块大小、24 块占用和示例日志；显示真实起始块/索引块 |
-| `fs` | 文件系统的分配方式、硬链接、权限与空闲块数接口 | 默认 PID 0；`fs access PID path r/w/rw` 使用真实 PCB 检查权限 |
+| 文件大小、权限、数据位置、磁盘容量 | FileSystem::Stat、freeBlocks、BLOCK_SIZE/BLOCK_COUNT | 删除写死的块号、128 B 块大小、24 块占用和示例日志；文件采用单级索引，每个文件一个索引块 |
+| `fs` | 文件系统的索引结构、硬链接、权限与空闲块数接口 | 默认 PID 0；`fs access PID path r/w/rw` 使用真实 PCB 检查权限 |
 | 缩短保存、`fs truncate` | FileSystem::truncate(FCB*, int)、freeInodeBlocks | 可写 FCB 入口适配上游块回收实现；同 inode 的句柄偏移随清空重置 |
 | `thread start/add/list/yield/kill`、进程详情 | UserThreadScheduler | TCB、线程 PC/CPU 时间为真实值；线程进程参加现有进程调度；最后一个线程退出/撤销后回收内存 |
 | `ipc`、`pipe` | 当前 Core::ipc | 具名共享区、邮箱、管道与真实进程 PID 关联，进程退出清理引用 |
