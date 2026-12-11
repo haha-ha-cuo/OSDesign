@@ -1,4 +1,3 @@
-#include "interface/ActivityMonitorView.h"
 #include "interface/Model.h"
 #include "kernel/core/CLOCK.h"
 #include "kernel/process/Dispatcher.h"
@@ -62,9 +61,9 @@ void TestReadySuspend() {
     Require(state.kernel->readyPids() == std::deque<int>({third, first}),
             "挂起前的就绪队列顺序错误");
     Require(state.kernel->memory().writePrivate(first, 0, 42), "写入私有内存失败");
-    state.selectedPid = first;
-    interface::ActivityMonitorView monitor;
-    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    std::string error;
+    Require(state.kernel->Suspend(first, error), error);
+    interface::SyncKernelState(state);
     const auto* process = interface::FindProcess(state, first);
     Require(process->state == "挂起" && process->memoryUnits == 0 && state.memoryUsedUnits == 2 &&
                 state.kernel->entries().at(first).process.pcb->state == PCB::READY_SUSPENDED &&
@@ -72,7 +71,6 @@ void TestReadySuspend() {
                 state.kernel->runningPid() == second && state.kernel->sliceUsed() == 0 &&
                 !state.kernel->memory().readPrivate(first, 0),
             "挂起未同步 PCB、就绪队列或主存占用");
-    std::string error;
     Require(!state.kernel->Suspend(first, error) && !state.kernel->Suspend(second, error),
             "不能重复挂起或挂起正在运行的进程");
     for (int i = 0; i < 10; ++i)
@@ -94,9 +92,9 @@ void TestBlockedSuspendWithIo() {
     const int first = Create(state, "IO 3\nCOMPUTE 1\nEXIT 0");
     const int second = Create(state, "IO 1\nCOMPUTE 1\nEXIT 0");
     interface::AdvanceTick(state);
-    state.selectedPid = first;
-    interface::ActivityMonitorView monitor;
-    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    std::string error;
+    Require(state.kernel->Suspend(first, error), error);
+    interface::SyncKernelState(state);
     auto* pcb = state.kernel->entries().at(first).process.pcb;
     const auto* process = interface::FindProcess(state, first);
     Require(pcb->state == PCB::BLOCK_SUSPENDED && process->state == "挂起" &&
@@ -104,7 +102,6 @@ void TestBlockedSuspendWithIo() {
                 state.memoryUsedUnits == 1 && pcb->ioRemainingTicks == 2 &&
                 state.kernel->readyPids().empty(),
             "I/O 阻塞挂起未保留等待状态或未释放主存");
-    std::string error;
     Require(!state.kernel->Suspend(first, error), "不能重复挂起阻塞挂起进程");
     interface::AdvanceTick(state);
     Require(pcb->state == PCB::BLOCK_SUSPENDED && pcb->ioRemainingTicks == 1 &&
@@ -128,9 +125,9 @@ void TestBlockedSuspendWithSemaphore() {
     const int first = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     const int second = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     interface::AdvanceTick(state);
-    state.selectedPid = first;
-    interface::ActivityMonitorView monitor;
-    monitor.OnEvent(state, ftxui::Event::Character('s'));
+    std::string error;
+    Require(state.kernel->Suspend(first, error), error);
+    interface::SyncKernelState(state);
     auto* pcb = state.kernel->entries().at(first).process.pcb;
     Require(pcb->state == PCB::BLOCK_SUSPENDED &&
                 interface::FindProcess(state, first)->waitReason == "阻塞挂起；等待信号量" &&
@@ -160,7 +157,7 @@ void TestIoAndYield() {
     interface::AdvanceTick(state);
     interface::AdvanceTick(state);
     const auto* process = interface::FindProcess(state, pid);
-    Require(process->state == "等待" && process->ioRemainingTicks == 1 && process->cpuTime == 1 &&
+    Require(process->state == "阻塞" && process->ioRemainingTicks == 1 && process->cpuTime == 1 &&
                 !state.cpuBusyWindow.back(),
             "IO 未经过内核阻塞队列或被计为 CPU 占用");
     interface::AdvanceTick(state);
@@ -179,7 +176,7 @@ void TestSemaphoreAndSharedBuffer() {
     const int consumer = Create(state, "P 1\nACCESS 0\nEXIT 0");
     Create(state, "WRITE 0 42\nV 1\nEXIT 0");
     interface::AdvanceTick(state);
-    Require(interface::FindProcess(state, consumer)->state == "等待" &&
+    Require(interface::FindProcess(state, consumer)->state == "阻塞" &&
                 interface::FindProcess(state, consumer)->pc == 1,
             "P 未阻塞或错误地重复执行");
     interface::AdvanceTick(state);

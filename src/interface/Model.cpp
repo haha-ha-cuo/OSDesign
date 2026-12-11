@@ -179,7 +179,7 @@ void SyncKernelState(AppState& state) {
                 process->waitReason = "就绪挂起；等待激活";
                 break;
             case PCB::BLOCK:
-                process->state = "等待";
+                process->state = "阻塞";
                 process->waitReason = pcb.IOtag ? "I/O" : "信号量";
                 break;
             case PCB::BLOCK_SUSPENDED:

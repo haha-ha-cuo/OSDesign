@@ -25,8 +25,6 @@ private:
     bool HandleTable(AppState& state, const ftxui::Event& event);
     bool HandleSearch(AppState& state, const ftxui::Event& event);
     void ActivateToolbar(AppState& state, int index);
-    void SuspendSelected(AppState& state);
-    void WakeSelected(AppState& state);
     void ToggleRunning(AppState& state);
     void StepOnce(AppState& state);
     void OpenKillDialog(AppState& state);

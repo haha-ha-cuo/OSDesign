@@ -33,22 +33,9 @@ constexpr int kPcWidth = 4;
 constexpr int kPathWidth = 30;
 constexpr int kWaitWidth = 26;
 constexpr int kTableRows = 8;
-enum MonitorAction {
-    Create,
-    Suspend,
-    Wake,
-    Kill,
-    Toggle,
-    Step,
-    Search,
-    Sort,
-    Schedule,
-    Help,
-    ProcessBase = 1000
-};
+enum MonitorAction { Create, Kill, Toggle, Step, Search, Sort, Schedule, Help, ProcessBase = 1000 };
 
-const char* const kToolbarLabels[] = {"新建进程", "挂起就绪/阻塞进程", "激活（未实现）",
-                                      "结束进程", "暂停模拟",          "单步推进"};
+const char* const kToolbarLabels[] = {"新建进程", "结束进程", "暂停模拟", "单步推进"};
 
 bool IsCharacter(const Event& event, char lower) {
     if (!event.is_character()) return false;
@@ -249,21 +236,16 @@ Element ProcessPanel(const AppState& state, theme::HitRegions& hits) {
         titleRow.push_back(hits.Bind(index, theme::IconButton(glyph, color, focused == index)));
         titleRow.push_back(text(" "));
     };
-    addIcon("+", theme::kAccent, 0, focusedIcon);
-    const auto* selected = SelectedProcess(state);
-    addIcon("||",
-            selected && (selected->state == "就绪" || selected->state == "等待") ? theme::kText
-                                                                                 : theme::kBorder,
-            1, focusedIcon);
-    addIcon("▶", theme::kBorder, 2, focusedIcon);
-    addIcon("□", theme::kRed, 3, focusedIcon);
+    addIcon("+", theme::kAccent, Create, focusedIcon);
+    addIcon("□", theme::kRed, Kill, focusedIcon);
     titleRow.push_back(text("│") | ftxui::color(theme::kBorder));
     titleRow.push_back(text(" "));
-    addIcon(state.running ? "||" : "▶", theme::kText, 4, focusedIcon);
-    addIcon("↓", state.running ? theme::kBorder : theme::kText, 5, focusedIcon);
+    addIcon(state.running ? "||" : "▶", theme::kText, Toggle, focusedIcon);
+    addIcon("↓", state.running ? theme::kBorder : theme::kText, Step, focusedIcon);
     if (focusedIcon >= 0) {
-        titleRow.push_back(text(std::string("  ") + kToolbarLabels[focusedIcon]) |
-                           ftxui::color(theme::kMuted));
+        const char* label =
+            focusedIcon == Toggle && !state.running ? "继续模拟" : kToolbarLabels[focusedIcon];
+        titleRow.push_back(text(std::string("  ") + label) | ftxui::color(theme::kMuted));
     }
     titleRow.push_back(hits.Bind(Schedule, text("[调度]") | ftxui::color(theme::kMuted)));
     titleRow.push_back(text(" "));
@@ -435,11 +417,11 @@ bool ActivityMonitorView::HandleToolbar(AppState& state, const Event& event) {
         return true;
     }
     if (event == Event::ArrowLeft) {
-        state.toolbarFocus = (state.toolbarFocus + 5) % 6;
+        state.toolbarFocus = (state.toolbarFocus + Step) % (Step + 1);
         return true;
     }
     if (event == Event::ArrowRight) {
-        state.toolbarFocus = (state.toolbarFocus + 1) % 6;
+        state.toolbarFocus = (state.toolbarFocus + 1) % (Step + 1);
         return true;
     }
     if (event == Event::Return) {
@@ -502,14 +484,6 @@ bool ActivityMonitorView::HandleTable(AppState& state, const Event& event) {
         }
         return true;
     }
-    if (IsCharacter(event, 's')) {
-        SuspendSelected(state);
-        return true;
-    }
-    if (IsCharacter(event, 'w')) {
-        WakeSelected(state);
-        return true;
-    }
     if (IsCharacter(event, 'x') || event == Event::Delete) {
         OpenKillDialog(state);
         return true;
@@ -535,32 +509,16 @@ bool ActivityMonitorView::HandleTable(AppState& state, const Event& event) {
 
 void ActivityMonitorView::ActivateToolbar(AppState& state, int index) {
     switch (index) {
-        case 0:
+        case Create:
             state.dialog = DialogState{};
             state.dialog.kind = DialogKind::CreateProcess;
             state.dialog.input2 = "/examples/producer.txt";
             break;
-        case 1: SuspendSelected(state); break;
-        case 2: WakeSelected(state); break;
-        case 3: OpenKillDialog(state); break;
-        case 4: ToggleRunning(state); break;
-        case 5: StepOnce(state); break;
+        case Kill: OpenKillDialog(state); break;
+        case Toggle: ToggleRunning(state); break;
+        case Step: StepOnce(state); break;
         default: break;
     }
-}
-
-void ActivityMonitorView::SuspendSelected(AppState& state) {
-    std::string error;
-    if (!state.kernel->Suspend(state.selectedPid, error)) {
-        AppendLog(state, state.selectedPid, std::move(error));
-        return;
-    }
-    SyncKernelState(state);
-}
-
-void ActivityMonitorView::WakeSelected(AppState& state) {
-    AppendLog(state, state.selectedPid,
-              "内核尚未实现挂起进程激活原语；I/O 和 P/V 等待由内核自动唤醒");
 }
 
 void ActivityMonitorView::ToggleRunning(AppState& state) {

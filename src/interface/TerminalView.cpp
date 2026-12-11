@@ -179,7 +179,7 @@ void PrintStatus(AppState& state) {
     int suspended = 0;
     for (const ProcessInfo& process : state.processes) {
         if (process.state == "就绪") ++ready;
-        if (process.state == "等待") ++blocked;
+        if (process.state == "阻塞") ++blocked;
         if (process.state == "挂起") ++suspended;
     }
     AppendTerminal(state, "t=" + std::to_string(state.tick) +
@@ -187,7 +187,7 @@ void PrintStatus(AppState& state) {
     AppendTerminal(state, "CPU=" + PercentText(CpuPercent(state), 0) +
                               "  内存=" + PercentText(MemoryPercent(state), 1));
     AppendTerminal(state, "进程=" + std::to_string(state.processes.size()) + "  就绪=" +
-                              std::to_string(ready) + "  等待=" + std::to_string(blocked) +
+                              std::to_string(ready) + "  阻塞=" + std::to_string(blocked) +
                               "  挂起=" + std::to_string(suspended));
     AppendTerminal(state, std::string("调度=") + SchedulePolicyName(state.policy) +
                               "  时间片=" + std::to_string(state.timeQuantum));

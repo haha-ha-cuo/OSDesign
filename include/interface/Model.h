@@ -47,7 +47,7 @@ struct ProcessInfo {
     int pid = 0;
     int ppid = 0;
     std::string name;
-    std::string state; // 运行、就绪、等待、挂起、结束
+    std::string state; // 运行、就绪、阻塞、挂起、结束
     int cpuTime = 0;
     int memoryUnits = 0;
     int pc = 0;

@@ -88,19 +88,13 @@ void TestMonitorClicks() {
     app.state().running = false;
     ClickLabel(app, "consumer");
     Require(app.state().selectedPid == 2, "点击进程行未选择对应 PID");
-    ClickLabel(app, " || ");
-    Require(interface::SelectedProcess(app.state())->state == "挂起" &&
-                app.state().kernel->readyPids() == std::deque<int>({1, 3, 4}) &&
-                app.state().memoryUsedUnits == 3,
-            "点击挂起应换出就绪进程并更新内存显示");
     ClickLabel(app, " ▶ ");
-    Require(interface::SelectedProcess(app.state())->state == "挂起" &&
-                app.state().logs.back().message.find("未实现") != std::string::npos,
-            "尚未实现的激活不应改变挂起状态");
-    ClickLabel(app, " ▶ ", 1);
     Require(app.state().running, "运行按钮未生效");
-    ClickLabel(app, " || ", 1);
-    Require(!app.state().running, "暂停按钮未生效");
+    ClickLabel(app, " || ");
+    Require(!app.state().running && interface::SelectedProcess(app.state())->state == "就绪" &&
+                app.state().memoryUsedUnits == 4 &&
+                app.state().kernel->readyPids() == std::deque<int>({1, 2, 3, 4}),
+            "暂停模拟应只停止自动推进，不应挂起进程或释放主存");
     const int tick = app.state().tick;
     ClickLabel(app, " ↓ ");
     Require(app.state().tick == tick + 1, "单步按钮未推进 tick");
@@ -410,11 +404,15 @@ void TestUiRoundRobin() {
 void TestUiReadyQueueChanges() {
     auto state = MakeRrState(2);
     interface::ActivityMonitorView monitor;
+    const auto logCount = state.logs.size();
+    Require(!monitor.OnEvent(state, ftxui::Event::Character('s')) &&
+                !monitor.OnEvent(state, ftxui::Event::Character('w')) &&
+                state.kernel->readyPids() == std::deque<int>({1, 2, 3}) &&
+                state.memoryUsedUnits == 3 && state.logs.size() == logCount,
+            "已移除的手动挂起和激活快捷键不应改变进程状态");
     interface::AdvanceTick(state);
-    monitor.OnEvent(state, ftxui::Event::Character('s'));
-    monitor.OnEvent(state, ftxui::Event::Character('w'));
     Require(state.kernel->readyPids() == std::deque<int>({2, 3}) && state.kernel->sliceUsed() == 1,
-            "不支持挂起运行进程，失败不应影响调度队列");
+            "单步推进后的调度队列或时间片错误");
     interface::AdvanceTick(state);
     Require(state.kernel->runningPid() == 2 && state.kernel->sliceUsed() == 0,
             "未按真实时间片切换");
