@@ -169,7 +169,7 @@ void TestIpcAndResources() {
     LastContains(state, "Granted");
     Command(state, "resource request 2 0 1");
     Command(state, "resource request 1 0 1");
-    LastContains(state, "Waiting");
+    LastContains(state, "可用资源不足");
     Command(state, "resource request 2 1 0");
     Command(state, "resource deadlock");
     LastContains(state, "[1, 2]");
@@ -190,7 +190,9 @@ void TestIpcAndResources() {
     Command(banker, "resource request 1 1");
     Command(banker, "resource request 2 1");
     Command(banker, "resource request 1 1");
-    LastContains(banker, "Waiting");
+    LastContains(banker, "试分配后无安全序列");
+    Command(banker, "resource table");
+    LastContains(banker, "安全序列=[2, 1]");
     Command(banker, "resource safe");
     LastContains(banker, "[2, 1]");
     Command(banker, "resource init ordered 1 1");
@@ -198,6 +200,43 @@ void TestIpcAndResources() {
     Command(banker, "resource request 1 0 1");
     Command(banker, "resource request 1 1 0");
     LastContains(banker, "Rejected");
+}
+
+void TestModuleDemos() {
+    AppState state;
+    Command(state, "resource demo");
+    Command(state, "memlab demo");
+    Require(!state.resources && !state.memoryLab, "演示不应占用用户的实验实例");
+    std::string output;
+    for (const auto& line : state.terminalLines)
+        output += line.text + "\n";
+    Require(output.find("尚需=[2]  等待=[1]") != std::string::npos &&
+                output.find("安全序列=[2, 1]") != std::string::npos &&
+                output.find("自动批准的 PID=[1]") != std::string::npos,
+            "银行家演示应展示等待、当前安全序列和重试结果");
+    Require(output.find("页帧=[2, 1]") != std::string::npos &&
+                output.find("页帧=[2, 0]  读出 42") != std::string::npos,
+            "FIFO 命中不应改变置换顺序，重新调入应恢复原值");
+    LastContains(state, "缺页=4  置换=2  写回=1");
+}
+
+void TestDemandMemoryCommands() {
+    AppState state;
+    Command(state, "memlab init demand-paged 4 2");
+    Command(state, "memlab alloc 1 6");
+    Command(state, "memlab translate 1 0");
+    LastContains(state, "缺页，尚未调入");
+    Command(state, "memlab read 1 6");
+    Require(state.terminalLines.back().error, "越界访问应被拒绝");
+    Command(state, "memlab stats");
+    LastContains(state, "缺页=0");
+    Command(state, "memlab write 1 1 42");
+    Command(state, "memlab read 1 2");
+    Command(state, "memlab read 1 4");
+    Command(state, "memlab read 1 1");
+    LastContains(state, "42");
+    Command(state, "memlab stats");
+    LastContains(state, "缺页=4  置换=2  写回=1");
 }
 
 void TestMemoryAndReset() {
@@ -218,13 +257,12 @@ void TestMemoryAndReset() {
     Command(state, "memlab write 1 2 8");
     Command(state, "memlab read 1 2");
     LastContains(state, "8");
-    Command(state, "memlab init segmented 8");
-    Command(state, "memlab segments 1 2 3");
-    Command(state, "memlab write 1 1 9 1");
-    Command(state, "memlab read 1 1 1");
-    LastContains(state, "9");
-    Command(state, "memlab read 1 2 0");
-    Require(state.terminalLines.back().error, "分段越界未返回错误");
+    Command(state, "memlab read 1 3");
+    Require(state.terminalLines.back().error, "常规分页末页越界未返回错误");
+    Command(state, "memlab write 1 2 9 0");
+    Require(state.terminalLines.back().error, "写入应拒绝多余的地址参数");
+    Command(state, "memlab read 1 2");
+    LastContains(state, "8");
     Command(state, "ipc send 1 wrong 4");
     Require(state.terminalLines.back().error, "无效参数被默认为成功");
     Command(state, "fs create /notes");
@@ -241,6 +279,8 @@ int main() {
         TestFilesAndEditor();
         TestThreads();
         TestIpcAndResources();
+        TestModuleDemos();
+        TestDemandMemoryCommands();
         TestMemoryAndReset();
         std::cout << "UI 文件、线程、IPC、资源和内存模块接入测试通过\n";
     } catch (const std::exception& error) {

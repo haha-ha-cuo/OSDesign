@@ -9,9 +9,9 @@
 
 class MemoryManager {
 public:
-    enum class Layout { Partitioned, Paged, Segmented, DemandPaged, DemandSegmented };
+    enum class Layout { Partitioned, Paged, DemandPaged };
     enum class Placement { FirstFit, BestFit };
-    enum class AccessStatus { Resident, PageFault, SegmentFault, Invalid };
+    enum class AccessStatus { Resident, PageFault, Invalid };
 
     struct Config {
         int units;
@@ -32,60 +32,57 @@ public:
         std::optional<int> physical;
     };
 
+    struct Stats {
+        int faults = 0; // 成功处理的缺页次数
+        int evictions = 0; // 换出的页数
+        int writeBacks = 0; // 脏页写回次数
+    };
+
     // 采用模拟内存单元；分页容量必须是页大小的整数倍，swapUnits 仅用于整进程交换。
     explicit MemoryManager(Config config);
 
-    // 分页使用连续逻辑地址，分段须提供各段长度。请求式分配仅建立逻辑映射。
+    // 动态分区申请连续空间，常规分页分配全部页帧，请求分页只建立页表。
     bool allocate(int pid, int units);
-    bool allocateSegments(int pid, std::span<const int> units);
     bool release(int pid);
     bool swapOut(int pid);
     bool swapIn(int pid);
 
-    // segment 从 0 开始。查询不调入数据，缺页或缺段时可调入后重试原读写。
-    AddressResult inspect(int pid, int offset, int segment = 0) const;
-    bool handleFault(int pid, int offset, int segment = 0);
-    std::optional<int> translate(int pid, int offset, int segment = 0) const;
-    std::optional<int> read(int pid, int offset, int segment = 0) const;
-    bool write(int pid, int offset, int value, int segment = 0);
+    // offset 从 0 开始。缺页时由调用方执行 handleFault 后重试读写。
+    AddressResult inspect(int pid, int offset) const;
+    bool handleFault(int pid, int offset);
+    // 同一内存实例累计统计，查询地址和释放进程不计入置换。
+    Stats stats() const;
+    std::optional<int> translate(int pid, int offset) const;
+    std::optional<int> read(int pid, int offset) const;
+    bool write(int pid, int offset, int value);
 
     // 按物理起址排序，物理布局变化后旧视图失效。
     std::span<const Partition> partitions() const;
 
 private:
+    // 动态分区每个进程只有一条记录，分页时每个逻辑页一条，末页可能未满。
     struct Region {
-        int length;
-        std::optional<int> base{};
+        int length; // 可访问的逻辑长度
+        std::optional<int> base{}; // 未驻留时为空
         std::vector<int> backing{};
         bool dirty = false;
     };
 
-    struct LogicalAddress {
-        int region;
-        int offset;
-    };
-
-    struct ResidentRegion {
+    struct ResidentPage {
         int pid;
-        int region;
+        int page;
     };
 
-    bool paged() const;
-    bool segmented() const;
-    bool demand() const;
-    bool allocateRegions(int pid, std::vector<Region> regions);
-    int physicalLength(const Region& region) const;
     std::optional<int> reserve(std::vector<Partition>& partitions, int pid, int units) const;
     void freeRegion(int base);
-    std::optional<LogicalAddress> locate(const std::vector<Region>& regions, int offset,
-                                         int segment) const;
     void evictOldest();
 
     Config config_;
     std::vector<int> storage_;
     std::vector<Partition> partitions_;
     std::map<int, std::vector<Region>> allocations_;
-    std::deque<ResidentRegion> residentOrder_;
+    std::deque<ResidentPage> residentOrder_;
+    Stats stats_;
     int swapUsed_ = 0;
 };
 

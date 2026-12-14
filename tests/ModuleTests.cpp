@@ -31,7 +31,7 @@ void testPartitionPlacement() {
     }
 }
 
-void testPagingAndSegmentation() {
+void testPaging() {
     using enum MemoryManager::Layout;
     MemoryManager pages({12, Paged, MemoryManager::Placement::FirstFit, 4});
     require(pages.allocate(1, 4) && pages.allocate(2, 4) && pages.allocate(3, 4) &&
@@ -44,16 +44,9 @@ void testPagingAndSegmentation() {
     require(pages.release(4) && pages.release(2) && pages.partitions().size() == 1,
             "分页进程退出应释放所有页帧");
 
-    MemoryManager segments({10, Segmented});
-    require(segments.allocateSegments(1, std::array{2, 3}) &&
-                !segments.allocateSegments(2, std::array{2, 4}) &&
-                segments.allocateSegments(2, std::array{5}),
-            "多段分配失败后应完整回滚");
-    require(segments.write(1, 0, 13, 0) && segments.write(1, 0, 29, 1) &&
-                segments.read(1, 0, 0) == 13 && segments.read(1, 0, 1) == 29 &&
-                !segments.read(1, 2, 0) && !segments.read(1, 0, 2) && segments.release(1) &&
-                segments.release(2) && segments.partitions().size() == 1,
-            "分段读写、越界检查或回收错误");
+    require(pages.allocate(1, 5) && !pages.allocate(2, 5) && pages.allocate(2, 4) &&
+                pages.translate(2, 0) == 8,
+            "末页应占整帧，分配失败时应归还试分配的页帧");
 }
 
 void testDemandPaging() {
@@ -72,45 +65,26 @@ void testDemandPaging() {
                 memory.inspect(1, 1).status == PageFault && memory.handleFault(1, 1) &&
                 memory.translate(1, 1) == 5 && memory.read(1, 1) == 42,
             "FIFO 置换后应从后备存储恢复修改过的页面");
+    const auto stats = memory.stats();
+    require(stats.faults == 4 && stats.evictions == 2 && stats.writeBacks == 1,
+            "命中和越界不计缺页，只有修改过的页面才需写回");
     require(memory.release(1) && memory.partitions().size() == 1 &&
                 memory.partitions().front().units == 8 && memory.allocate(2, 4) &&
                 memory.handleFault(2, 1) && memory.read(2, 1) == 0,
             "退出后应回收页帧、后备数据与 FIFO 记录");
 }
 
-void testDemandSegmentation() {
-    using enum MemoryManager::AccessStatus;
-    MemoryManager memory({8, MemoryManager::Layout::DemandSegmented});
-    require(
-        memory.allocateSegments(1, std::array{5, 3, 5}) &&
-            !memory.allocateSegments(2, std::array{9}) && memory.partitions().front().pid == 0 &&
-            memory.inspect(1, 4, 0).status == SegmentFault &&
-            memory.inspect(1, 3, 1).status == Invalid && memory.inspect(1, 0, 3).status == Invalid,
-        "请求分段应延迟分配，并先检查段号和段内偏移");
-    require(memory.handleFault(1, 4, 0) && memory.write(1, 4, 57, 0) &&
-                memory.handleFault(1, 0, 1) && memory.translate(1, 0, 1) == 5 &&
-                memory.inspect(1, 0, 1).status == Resident && !memory.handleFault(1, 0, 1) &&
-                memory.handleFault(1, 4, 2) && memory.read(1, 4, 2) == 0 &&
-                memory.inspect(1, 4, 0).status == SegmentFault,
-            "内存不足时应换出旧段，调入的新段应有连续空间");
-    require(memory.handleFault(1, 4, 0) && memory.read(1, 4, 0) == 57 &&
-                memory.inspect(1, 0, 1).status == SegmentFault &&
-                memory.inspect(1, 4, 2).status == SegmentFault && memory.release(1) &&
-                memory.partitions().size() == 1 && memory.partitions().front().units == 8,
-            "大段应能置换多个旧段，并恢复先前写入的数据");
-
-    MemoryManager fragmented({10, MemoryManager::Layout::DemandSegmented});
-    for (int pid : {1, 2, 3, 4}) {
-        const int length = pid % 2 == 0 ? 3 : 2;
-        require(fragmented.allocateSegments(pid, std::array{length}) &&
-                    fragmented.handleFault(pid, 0),
-                "碎片场景应先占满内存");
-    }
-    require(fragmented.release(1) && fragmented.release(3) &&
-                fragmented.allocateSegments(5, std::array{4}) && fragmented.handleFault(5, 0) &&
-                fragmented.translate(5, 3) == 3 &&
-                fragmented.inspect(2, 0).status == SegmentFault && fragmented.translate(4, 0) == 7,
-            "分散空闲块不足以容纳整段，应置换后合并出足够的连续空间");
+void testSharedFrames() {
+    MemoryManager memory({2, MemoryManager::Layout::DemandPaged});
+    require(memory.allocate(1, 1) && memory.allocate(2, 3) && memory.handleFault(1, 0) &&
+                memory.handleFault(2, 0) && memory.write(2, 0, 57),
+            "两个进程应能分别占用一个页帧");
+    require(memory.release(1) && memory.handleFault(2, 1) && memory.stats().evictions == 0,
+            "进程退出后应优先使用空闲页帧");
+    require(memory.handleFault(2, 2) && !memory.read(2, 0) && memory.read(2, 1) == 0 &&
+                memory.stats().evictions == 1 && memory.handleFault(2, 0) &&
+                memory.read(2, 0) == 57,
+            "FIFO 应跳过已退出进程，一次只淘汰一页并保留脏页数据");
 }
 
 void testSwap() {
@@ -204,6 +178,10 @@ void testOrderedAndBanker() {
                 banker.request(1, std::array{1}) == Waiting && banker.available()[0] == 1 &&
                 banker.detectDeadlock().empty(),
             "不安全试分配应回滚，且不能当作已死锁");
+    const auto& p1 = banker.table().at(1);
+    require(p1.allocation == std::vector{1} && p1.need() == std::vector{2} &&
+                p1.pending == std::vector{1} && banker.safeSequence() == std::vector{2, 1},
+            "待批准的请求不能扣减尚需量，原安全序列应保留");
     require(banker.request(2, std::array{1}) == Granted &&
                 banker.safeSequence() == std::vector{2, 1} &&
                 banker.removeProcess(2) == std::vector{1} && banker.available()[0] == 1 &&
@@ -239,9 +217,9 @@ void testDeadlockRecovery() {
 int main() {
     try {
         testPartitionPlacement();
-        testPagingAndSegmentation();
+        testPaging();
         testDemandPaging();
-        testDemandSegmentation();
+        testSharedFrames();
         testSwap();
         testSharedMemory();
         testMailbox();

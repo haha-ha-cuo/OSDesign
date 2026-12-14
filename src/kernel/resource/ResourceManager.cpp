@@ -28,6 +28,14 @@ bool hasUnits(std::span<const int> amounts) {
 
 } // namespace
 
+ResourceManager::Quantities ResourceManager::ProcessResources::need() const {
+    Quantities remaining = maximum;
+    for (std::size_t i = 0; i < remaining.size(); ++i) {
+        remaining[i] -= allocation[i];
+    }
+    return remaining;
+}
+
 ResourceManager::ResourceManager(Quantities total, Policy policy)
     : total_(std::move(total)), policy_(policy), available_(total_) {
     if (total_.empty()) {
@@ -58,17 +66,17 @@ ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const
     }
 
     auto& process = entry->second;
-    std::size_t firstAllowed = 0;
-    for (std::size_t i = 0; i < amounts.size(); ++i) {
-        if (amounts[i] > process.maximum[i] - process.allocation[i]) {
-            return RequestResult::Rejected;
-        }
-        if (process.allocation[i] > 0) {
-            firstAllowed = i + 1;
-        }
+    if (!fits(amounts, process.need())) {
+        return RequestResult::Rejected;
     }
     // 死锁预防：只能往更大的资源编号申请，避免形成循环等待。
     if (policy_ == Policy::Ordered) {
+        std::size_t firstAllowed = 0;
+        for (std::size_t i = 0; i < amounts.size(); ++i) {
+            if (process.allocation[i] > 0) {
+                firstAllowed = i + 1;
+            }
+        }
         for (std::size_t i = 0; i < firstAllowed; ++i) {
             if (amounts[i] > 0) {
                 return RequestResult::Rejected;
@@ -114,6 +122,14 @@ std::optional<std::vector<int>> ResourceManager::removeProcess(int pid) {
 
 std::span<const int> ResourceManager::available() const {
     return available_;
+}
+
+const std::map<int, ResourceManager::ProcessResources>& ResourceManager::table() const {
+    return processes_;
+}
+
+bool ResourceManager::hasAvailable(std::span<const int> amounts) const {
+    return fits(amounts, available_);
 }
 
 std::optional<std::vector<int>> ResourceManager::safeSequence() const {
@@ -174,7 +190,7 @@ bool ResourceManager::validAmounts(std::span<const int> amounts) const {
 }
 
 bool ResourceManager::canGrant(int pid, std::span<const int> amounts) const {
-    if (!fits(amounts, available_)) {
+    if (!hasAvailable(amounts)) {
         return false;
     }
     // 死锁避免：银行家算法先试分配，能找到安全序列才批准。
@@ -214,43 +230,32 @@ std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
                                                            std::span<const int> trial) const {
     // 试分配只改副本，只有找到安全序列后才提交本次申请。
     Quantities work = available_;
-    for (std::size_t i = 0; i < trial.size(); ++i) {
-        work[i] -= trial[i];
+    auto remaining = processes_;
+    if (!trial.empty()) {
+        auto& allocation = remaining.at(trialPid).allocation;
+        for (std::size_t i = 0; i < trial.size(); ++i) {
+            work[i] -= trial[i];
+            allocation[i] += trial[i];
+        }
     }
-    std::vector<int> remaining;
-    for (const auto& [pid, process] : processes_) {
-        remaining.push_back(pid);
-    }
+
     std::vector<int> sequence;
     while (!remaining.empty()) {
         const auto before = remaining.size();
         for (auto next = remaining.begin(); next != remaining.end();) {
-            const int pid = *next;
-            const auto& process = processes_.at(pid);
-            auto allocation = process.allocation;
-            if (pid == trialPid) {
-                for (std::size_t i = 0; i < trial.size(); ++i) {
-                    allocation[i] += trial[i];
-                }
-            }
-            // 银行家算法按最大需求来算，剩余需求能满足才假定进程可以结束。
-            bool canFinish = true;
-            for (std::size_t i = 0; i < work.size(); ++i) {
-                if (process.maximum[i] - allocation[i] > work[i]) {
-                    canFinish = false;
-                    break;
-                }
-            }
-            if (!canFinish) {
+            const auto& [pid, process] = *next;
+            if (!fits(process.need(), work)) {
                 ++next;
                 continue;
             }
+            // 假设该进程顺利结束，归还它已占用的资源。
             for (std::size_t i = 0; i < work.size(); ++i) {
-                work[i] += allocation[i];
+                work[i] += process.allocation[i];
             }
             sequence.push_back(pid);
             next = remaining.erase(next);
         }
+        // 一轮下来没有任何进程能结束，就找不到完整的安全序列。
         if (remaining.size() == before) {
             return std::nullopt;
         }

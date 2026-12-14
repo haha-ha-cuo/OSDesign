@@ -13,9 +13,9 @@
 | 缩短保存、`fs truncate` | FileSystem::truncate(FCB*, int)、freeInodeBlocks | 可写 FCB 入口适配上游块回收实现；同 inode 的句柄偏移随清空重置 |
 | `thread start/add/list/yield/kill`、进程详情 | UserThreadScheduler | TCB、线程 PC/CPU 时间为真实值；线程进程参加现有进程调度；最后一个线程退出/撤销后回收内存 |
 | `ipc`、`pipe` | 当前 Core::ipc | 具名共享区、邮箱、管道与真实进程 PID 关联，进程退出清理引用 |
-| `resource` | ResourceManager | 有序申请、银行家算法、检测与恢复；恢复终止模块选定的受害 PID |
+| `resource` | ResourceManager | `demo` 独立演示银行家算法，`table` 查看实际资源表和安全序列；恢复终止模块选定的受害 PID |
 | `mem` | 当前 Dram | 查看分区、读写真实进程私有内存 |
-| `memlab` | MemoryManager | 独立实例，支持首次/最佳适应、分页、分段、换入换出；不会伪装成主进程主存配置 |
+| `memlab` | MemoryManager | 独立实例，支持动态分区（首次/最佳适应、整进程交换）、常规分页和请求分页；`demo` 演示 FIFO，`stats` 统计当前实验 |
 | `disk` | FileSystem::schedule | FCFS/SSTF/SCAN 的实际服务顺序和距离，不伪造文件 I/O 调度队列 |
 
 ## 未实现或未贯通的部分
@@ -25,8 +25,8 @@
 - **SJF、优先级调度**：内核无实现，设置窗口明确标注并拒绝应用。
 - **进程自动挂起**：`Core::createProcess()` 申请主存不足时调用 `Core::suspendProcess()`，优先按就绪队列顺序换出，没有就绪进程时选择阻塞进程。支持 `READY → READY_SUSPENDED` 和 `BLOCK → BLOCK_SUSPENDED`，私有内存换出到 `MemoryManager` 模拟交换区。阻塞挂起保留等待队列位置，I/O 完成或信号量唤醒后仅转为 `READY_SUSPENDED`。PCB 容量为 32，主存和交换区各 16 单元；自动换出后界面同步状态、挂起数量和日志。界面不提供手动挂起或激活入口，保留暂停整个模拟和单步推进。自动换入尚未实现，挂起进程不会自动恢复运行。
 - **线程 I/O 和 P/V**：现有线程调度器不支持这些指令，创建时由原实现拒绝，不模拟线程阻塞。
-- **IPC/资源等待到 PCB 的联动**：模块返回 WouldBlock/Waiting，但指令集和调度等待队列尚无对应接入。终端如实显示结果，不把进程改成“等待”；用户可以重试。
-- **进程主存的分页/分段切换与换入换出调度**：当前 Dram 仍使用原来的首次适应分配。其他算法通过明确标注的独立 `memlab` 实例操作。
+- **IPC/资源等待到 PCB 的联动**：`WouldBlock` 需要调用方重试；`Waiting` 已进入资源等待队列，释放资源时自动重试。两者均不改变 PCB 调度状态。
+- **进程主存的分页切换**：`Dram` 使用首次适应分配。常规分页与请求分页通过独立的 `memlab` 实例操作。
 - **子进程完整运行链**：Core::createChildProcess 目前只分配 PCB 并关联父子关系，未包含程序载入和就绪调度，UI 没有据此提供虚假的 fork 操作。
 - **持久化与用户登录**：FileSystem 是内存模拟磁盘，不保存到宿主磁盘，也没有用户登录系统。终端身份显示系统控制台，不再声称以 student 身份执行权限检查。
 

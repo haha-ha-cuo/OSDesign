@@ -5,9 +5,9 @@
 #include <utility>
 
 MemoryManager::MemoryManager(Config config) : config_(config) {
-    if (config_.units <= 0 || config_.swapUnits < 0 ||
-        (config_.layout != Layout::Partitioned && config_.swapUnits != 0) ||
-        (paged() && (config_.pageSize <= 0 || config_.units % config_.pageSize != 0))) {
+    const bool paged = config_.layout != Layout::Partitioned;
+    if (config_.units <= 0 || config_.swapUnits < 0 || (paged && config_.swapUnits != 0) ||
+        (paged && (config_.pageSize <= 0 || config_.units % config_.pageSize != 0))) {
         throw std::invalid_argument("内存配置无效");
     }
     storage_.resize(config_.units);
@@ -15,36 +15,35 @@ MemoryManager::MemoryManager(Config config) : config_(config) {
 }
 
 bool MemoryManager::allocate(int pid, int units) {
-    if (units <= 0 || segmented() || (!demand() && units > config_.units)) {
+    if (pid <= 0 || units <= 0 || allocations_.contains(pid)) {
+        return false;
+    }
+    if (config_.layout != Layout::DemandPaged && units > config_.units) {
         return false;
     }
 
+    // 动态分区一次分完；分页时末页即使未满，也要占用一个完整页帧。
+    const int blockSize = config_.layout == Layout::Partitioned ? units : config_.pageSize;
     std::vector<Region> regions;
-    if (paged()) {
-        int remaining = units;
-        while (remaining > 0) {
-            const int length = std::min(remaining, config_.pageSize);
-            regions.push_back({length});
-            remaining -= length;
+    for (int left = units; left > 0; left -= blockSize) {
+        regions.push_back({std::min(left, blockSize)});
+    }
+    if (config_.layout != Layout::DemandPaged) {
+        // 在副本上试分配，避免页帧不足时留下部分已分配的页。
+        auto trial = partitions_;
+        for (auto& region : regions) {
+            region.base = reserve(trial, pid, blockSize);
+            if (!region.base) {
+                return false;
+            }
         }
-    } else {
-        regions.push_back({units});
-    }
-    return allocateRegions(pid, std::move(regions));
-}
-
-bool MemoryManager::allocateSegments(int pid, std::span<const int> units) {
-    if (!segmented()) {
-        return false;
-    }
-    std::vector<Region> regions;
-    for (int length : units) {
-        if (length <= 0 || length > config_.units) {
-            return false;
+        partitions_.swap(trial);
+        for (const auto& region : regions) {
+            std::fill_n(storage_.begin() + *region.base, region.length, 0);
         }
-        regions.push_back({length});
     }
-    return allocateRegions(pid, std::move(regions));
+    allocations_.emplace(pid, std::move(regions));
+    return true;
 }
 
 bool MemoryManager::release(int pid) {
@@ -59,15 +58,7 @@ bool MemoryManager::release(int pid) {
             swapUsed_ -= region.length;
         }
     }
-    if (demand()) {
-        for (auto resident = residentOrder_.begin(); resident != residentOrder_.end();) {
-            if (resident->pid == pid) {
-                resident = residentOrder_.erase(resident);
-            } else {
-                ++resident;
-            }
-        }
-    }
+    std::erase_if(residentOrder_, [pid](const ResidentPage& page) { return page.pid == pid; });
     allocations_.erase(allocation);
     return true;
 }
@@ -109,125 +100,84 @@ bool MemoryManager::swapIn(int pid) {
     return true;
 }
 
-MemoryManager::AddressResult MemoryManager::inspect(int pid, int offset, int segment) const {
+MemoryManager::AddressResult MemoryManager::inspect(int pid, int offset) const {
     const auto allocation = allocations_.find(pid);
-    if (allocation == allocations_.end()) {
+    if (allocation == allocations_.end() || offset < 0) {
         return {AccessStatus::Invalid, std::nullopt};
     }
-    const auto address = locate(allocation->second, offset, segment);
-    if (!address) {
+    const auto& regions = allocation->second;
+    int page = 0;
+    if (config_.layout != Layout::Partitioned) {
+        page = offset / config_.pageSize;
+        offset %= config_.pageSize;
+    }
+    if (static_cast<std::size_t>(page) >= regions.size() || offset >= regions[page].length) {
         return {AccessStatus::Invalid, std::nullopt};
     }
-    const auto& region = allocation->second[address->region];
-    if (region.base) {
-        return {AccessStatus::Resident, *region.base + address->offset};
+    const auto base = regions[page].base;
+    if (base) {
+        return {AccessStatus::Resident, *base + offset};
     }
-    if (demand()) {
-        const auto fault = paged() ? AccessStatus::PageFault : AccessStatus::SegmentFault;
-        return {fault, std::nullopt};
+    if (config_.layout == Layout::DemandPaged) {
+        return {AccessStatus::PageFault, std::nullopt};
     }
     return {AccessStatus::Invalid, std::nullopt};
 }
 
-bool MemoryManager::handleFault(int pid, int offset, int segment) {
-    const auto allocation = allocations_.find(pid);
-    if (!demand() || allocation == allocations_.end()) {
+bool MemoryManager::handleFault(int pid, int offset) {
+    if (inspect(pid, offset).status != AccessStatus::PageFault) {
         return false;
     }
-    const auto address = locate(allocation->second, offset, segment);
-    if (!address) {
-        return false;
-    }
-    auto& region = allocation->second[address->region];
-    if (region.base) {
-        return false;
-    }
-
-    // 分段的连续空间可能需要置换多个驻留段后才能取得。
-    const int units = physicalLength(region);
-    auto base = reserve(partitions_, pid, units);
-    while (!base) {
+    const int page = offset / config_.pageSize;
+    auto& region = allocations_.at(pid)[page];
+    auto base = reserve(partitions_, pid, config_.pageSize);
+    // 页帧等长，内存满时淘汰最早调入的一页就能腾出空间。
+    if (!base) {
         evictOldest();
-        base = reserve(partitions_, pid, units);
+        base = reserve(partitions_, pid, config_.pageSize);
     }
     if (region.backing.empty()) {
         std::fill_n(storage_.begin() + *base, region.length, 0);
     } else {
         std::copy(region.backing.begin(), region.backing.end(), storage_.begin() + *base);
     }
-    residentOrder_.push_back({pid, address->region});
+    residentOrder_.push_back({pid, page});
     region.base = base;
+    ++stats_.faults;
     return true;
 }
 
-std::optional<int> MemoryManager::translate(int pid, int offset, int segment) const {
-    return inspect(pid, offset, segment).physical;
+MemoryManager::Stats MemoryManager::stats() const {
+    return stats_;
 }
 
-std::optional<int> MemoryManager::read(int pid, int offset, int segment) const {
-    const auto physical = translate(pid, offset, segment);
+std::optional<int> MemoryManager::translate(int pid, int offset) const {
+    return inspect(pid, offset).physical;
+}
+
+std::optional<int> MemoryManager::read(int pid, int offset) const {
+    const auto physical = translate(pid, offset);
     if (!physical) {
         return std::nullopt;
     }
     return storage_[*physical];
 }
 
-bool MemoryManager::write(int pid, int offset, int value, int segment) {
-    const auto physical = translate(pid, offset, segment);
+bool MemoryManager::write(int pid, int offset, int value) {
+    const auto physical = translate(pid, offset);
     if (!physical) {
         return false;
     }
     storage_[*physical] = value;
-    if (demand()) {
-        const int region = paged() ? offset / config_.pageSize : segment;
-        allocations_.at(pid)[region].dirty = true;
+    if (config_.layout == Layout::DemandPaged) {
+        const int page = offset / config_.pageSize;
+        allocations_.at(pid)[page].dirty = true;
     }
     return true;
 }
 
 std::span<const MemoryManager::Partition> MemoryManager::partitions() const {
     return partitions_;
-}
-
-bool MemoryManager::paged() const {
-    return config_.layout == Layout::Paged || config_.layout == Layout::DemandPaged;
-}
-
-bool MemoryManager::segmented() const {
-    return config_.layout == Layout::Segmented || config_.layout == Layout::DemandSegmented;
-}
-
-bool MemoryManager::demand() const {
-    return config_.layout == Layout::DemandPaged || config_.layout == Layout::DemandSegmented;
-}
-
-bool MemoryManager::allocateRegions(int pid, std::vector<Region> regions) {
-    if (pid <= 0 || regions.empty() || allocations_.contains(pid)) {
-        return false;
-    }
-    if (demand()) {
-        allocations_.emplace(pid, std::move(regions));
-        return true;
-    }
-
-    // 页或段全部安置成功后才提交分区表。
-    auto trial = partitions_;
-    for (auto& region : regions) {
-        region.base = reserve(trial, pid, physicalLength(region));
-        if (!region.base) {
-            return false;
-        }
-    }
-    const auto entry = allocations_.emplace(pid, std::move(regions)).first;
-    partitions_.swap(trial);
-    for (const auto& region : entry->second) {
-        std::fill_n(storage_.begin() + *region.base, region.length, 0);
-    }
-    return true;
-}
-
-int MemoryManager::physicalLength(const Region& region) const {
-    return paged() ? config_.pageSize : region.length;
 }
 
 std::optional<int> MemoryManager::reserve(std::vector<Partition>& partitions, int pid,
@@ -275,31 +225,17 @@ void MemoryManager::freeRegion(int base) {
     }
 }
 
-std::optional<MemoryManager::LogicalAddress>
-MemoryManager::locate(const std::vector<Region>& regions, int offset, int segment) const {
-    if (offset < 0 || segment < 0 || (!segmented() && segment != 0)) {
-        return std::nullopt;
-    }
-    int region = segment;
-    if (paged()) {
-        region = offset / config_.pageSize;
-        offset %= config_.pageSize;
-    }
-    if (static_cast<std::size_t>(region) >= regions.size() || offset >= regions[region].length) {
-        return std::nullopt;
-    }
-    return LogicalAddress{region, offset};
-}
-
 void MemoryManager::evictOldest() {
     const auto oldest = residentOrder_.front();
-    auto& region = allocations_.at(oldest.pid)[oldest.region];
+    auto& region = allocations_.at(oldest.pid)[oldest.page];
     if (region.dirty) {
         const auto begin = storage_.begin() + *region.base;
         region.backing.assign(begin, begin + region.length);
         region.dirty = false;
+        ++stats_.writeBacks;
     }
     freeRegion(*region.base);
     region.base.reset();
     residentOrder_.pop_front();
+    ++stats_.evictions;
 }

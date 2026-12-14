@@ -13,6 +13,14 @@ public:
     enum class RequestResult { Granted, Waiting, Rejected };
     using Quantities = std::vector<int>;
 
+    struct ProcessResources {
+        Quantities maximum; // 最大需求
+        Quantities allocation; // 已分配
+        Quantities pending; // 正在等待的请求，空表示没有请求
+
+        Quantities need() const;
+    };
+
     struct Recovery {
         int victim;
         std::vector<int> granted; // 资源释放后按等待顺序获批的 PID。
@@ -30,19 +38,17 @@ public:
 
     // 视图在本管理器的生命周期内有效，内容随分配和释放更新。
     std::span<const int> available() const;
+    const std::map<int, ProcessResources>& table() const;
+    // 只比较资源数量，银行家算法还需检查试分配后的安全性。
+    bool hasAvailable(std::span<const int> amounts) const;
     // 找不到能让所有进程顺利结束的顺序时，返回空值。
     std::optional<std::vector<int>> safeSequence() const;
+
     std::vector<int> detectDeadlock() const;
     // 检测模式中回收一个死锁进程的资源记录，受害 PID 取检测结果中的最大值。
     std::optional<Recovery> recoverOne();
 
 private:
-    struct ProcessResources {
-        Quantities maximum;
-        Quantities allocation;
-        Quantities pending;
-    };
-
     bool validAmounts(std::span<const int> amounts) const;
     bool canGrant(int pid, std::span<const int> amounts) const;
     void grant(ProcessResources& process, std::span<const int> amounts);

@@ -1,6 +1,7 @@
 #include "interface/ModuleCommands.h"
 #include "interface/TerminalView.h"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <sstream>
 #include <stdexcept>
@@ -295,8 +296,56 @@ void PipeCommand(AppState& state, Arguments& args) {
         throw std::invalid_argument("未知 pipe 操作");
 }
 
+void PrintResourceTable(AppState& state, const ResourceManager& resources) {
+    AppendTerminal(state,
+                   "可用=" + Numbers(resources.available()) + "    尚需 = 最大需求 - 已分配");
+    for (const auto& [pid, process] : resources.table()) {
+        AppendTerminal(state, "P" + std::to_string(pid) + "  最大需求=" + Numbers(process.maximum) +
+                                  "  已分配=" + Numbers(process.allocation) + "  尚需=" +
+                                  Numbers(process.need()) + "  等待=" + Numbers(process.pending));
+    }
+    const auto order = resources.safeSequence();
+    AppendTerminal(state, order ? "当前安全序列=" + Numbers(*order) : "无安全序列");
+}
+
+void RequestResources(AppState& state, ResourceManager& resources, int pid,
+                      std::span<const int> amounts) {
+    const auto request = "P" + std::to_string(pid) + " 申请 " + Numbers(amounts) + "：";
+    const auto result = resources.request(pid, amounts);
+    using enum ResourceManager::RequestResult;
+    if (result == Waiting) {
+        const auto reason = resources.hasAvailable(amounts) ? "试分配后无安全序列" : "可用资源不足";
+        AppendTerminal(state, request + "Waiting（" + reason + "，已排队，PCB 状态不变）");
+    } else {
+        AppendTerminal(state, request + (result == Granted ? "Granted" : "Rejected"));
+    }
+}
+
+void RunBankerDemo(AppState& state) {
+    ResourceManager bank({3}, ResourceManager::Policy::Banker);
+    bank.registerProcess(1, {3});
+    bank.registerProcess(2, {2});
+    const std::array one{1};
+    bank.request(1, one);
+    bank.request(2, one);
+
+    AppendTerminal(state, "银行家算法（独立演示）：共 3 份，P1、P2 各持有 1 份。");
+    RequestResources(state, bank, 1, one);
+    AppendTerminal(state, "若把最后 1 份给 P1，两个进程都还差 1 份。实际分配如下：");
+    PrintResourceTable(state, bank);
+    RequestResources(state, bank, 2, one);
+    const auto granted = bank.removeProcess(2);
+    AppendTerminal(state, "P2 完成并归还资源，自动批准的 PID=" + Numbers(*granted));
+    PrintResourceTable(state, bank);
+}
+
 void ResourceCommand(AppState& state, Arguments& args) {
     const auto op = args.word();
+    if (op == "demo") {
+        args.end();
+        RunBankerDemo(state);
+        return;
+    }
     if (op == "init") {
         const auto name = args.word();
         if (name != "ordered" && name != "banker" && name != "detection")
@@ -310,8 +359,9 @@ void ResourceCommand(AppState& state, Arguments& args) {
     }
     if (!state.resources) throw std::invalid_argument("请先 resource init <策略> <各资源总量...>");
     auto& resources = *state.resources;
-    if (op == "available" || op == "safe" || op == "deadlock" || op == "recover") {
+    if (op == "table" || op == "available" || op == "safe" || op == "deadlock" || op == "recover") {
         args.end();
+        if (op == "table") PrintResourceTable(state, resources);
         if (op == "available") AppendTerminal(state, Numbers(resources.available()));
         if (op == "safe") {
             const auto order = resources.safeSequence();
@@ -333,13 +383,9 @@ void ResourceCommand(AppState& state, Arguments& args) {
     LivePid(state, pid);
     const auto amounts = args.numbers();
     if (op == "register") Result(state, resources.registerProcess(pid, amounts));
-    else if (op == "request") {
-        const auto result = resources.request(pid, amounts);
-        AppendTerminal(state, result == ResourceManager::RequestResult::Granted ? "Granted"
-                              : result == ResourceManager::RequestResult::Waiting
-                                  ? "Waiting（资源申请排队；未改变 PCB 调度状态）"
-                                  : "Rejected");
-    } else if (op == "release") {
+    else if (op == "request")
+        RequestResources(state, resources, pid, amounts);
+    else if (op == "release") {
         const auto granted = resources.release(pid, amounts);
         if (granted) AppendTerminal(state, "granted=" + Numbers(*granted));
         else
@@ -354,29 +400,74 @@ void ResourceCommand(AppState& state, Arguments& args) {
         throw std::invalid_argument("未知 resource 操作");
 }
 
+void PrintMemoryStats(AppState& state, const MemoryManager& memory) {
+    const auto stats = memory.stats();
+    AppendTerminal(state, "缺页=" + std::to_string(stats.faults) +
+                              "  置换=" + std::to_string(stats.evictions) +
+                              "  写回=" + std::to_string(stats.writeBacks));
+}
+
+void RunFifoDemo(AppState& state) {
+    // 每页一个单元，逻辑地址就是页号，物理地址就是页帧号。
+    MemoryManager memory({2, MemoryManager::Layout::DemandPaged});
+    memory.allocate(1, 3);
+    AppendTerminal(state, "FIFO（独立演示）：3 页共用 2 个页帧，命中不改变调入顺序。");
+    const std::array pages{0, 1, 0, 2, 0};
+    for (std::size_t step = 0; step < pages.size(); ++step) {
+        const int page = pages[step];
+        const bool fault = memory.inspect(1, page).status == MemoryManager::AccessStatus::PageFault;
+        if (fault) memory.handleFault(1, page);
+
+        std::string action;
+        if (step == 0) {
+            memory.write(1, page, 42);
+            action = "写入 42";
+        } else {
+            action = "读出 " + std::to_string(*memory.read(1, page));
+        }
+        std::array<std::string, 2> frames{"-", "-"};
+        for (int p = 0; p < 3; ++p) {
+            const auto frame = memory.translate(1, p);
+            if (frame) frames[*frame] = std::to_string(p);
+        }
+        AppendTerminal(state, "页 " + std::to_string(page) + (fault ? "  缺页" : "  命中") +
+                                  "  页帧=[" + frames[0] + ", " + frames[1] + "]  " + action);
+    }
+    PrintMemoryStats(state, memory);
+}
+
 void MemoryCommand(AppState& state, Arguments& args, bool lab) {
     const auto op = args.word();
+    if (lab && op == "demo") {
+        args.end();
+        RunFifoDemo(state);
+        return;
+    }
     if (lab && op == "init") {
         const auto layout = args.word();
         const int units = args.number();
         MemoryManager::Config config{units};
-        if (layout == "paged") {
-            config.layout = MemoryManager::Layout::Paged;
+        using enum MemoryManager::Layout;
+        if (layout == "paged" || layout == "demand-paged") {
+            config.layout = layout == "paged" ? Paged : DemandPaged;
             config.pageSize = args.number();
-        } else if (layout == "segmented")
-            config.layout = MemoryManager::Layout::Segmented;
-        else if (layout == "first" || layout == "best") {
+        } else if (layout == "first" || layout == "best") {
             config.placement = layout == "first" ? MemoryManager::Placement::FirstFit
                                                  : MemoryManager::Placement::BestFit;
             config.swapUnits = args.number();
         } else
-            throw std::invalid_argument("布局：first / best / paged / segmented");
+            throw std::invalid_argument("布局：first / best / paged / demand-paged");
         args.end();
         state.memoryLab = std::make_unique<MemoryManager>(config);
         AppendTerminal(state, "内存模块实验已初始化（独立于进程主存）");
         return;
     }
     if (lab && !state.memoryLab) throw std::invalid_argument("请先 memlab init");
+    if (lab && op == "stats") {
+        args.end();
+        PrintMemoryStats(state, *state.memoryLab);
+        return;
+    }
     auto& dram = state.kernel->memory();
     if (op == "partitions") {
         args.end();
@@ -391,15 +482,25 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
     if (op == "read" || op == "write" || (lab && op == "translate")) {
         const int offset = args.number();
         const int value = op == "write" ? args.number() : 0;
-        const int segment = lab && args.hasMore() ? args.number() : 0;
         args.end();
+        // 地址查询只看映射，读写才会触发调入。
+        if (op == "translate") {
+            const auto address = state.memoryLab->inspect(pid, offset);
+            if (address.status == MemoryManager::AccessStatus::PageFault)
+                AppendTerminal(state, "缺页，尚未调入");
+            else if (address.physical)
+                AppendTerminal(state, std::to_string(*address.physical));
+            else
+                Result(state, false);
+            return;
+        }
+        if (lab && state.memoryLab->handleFault(pid, offset)) AppendTerminal(state, "缺页，已调入");
         if (op == "write")
-            Result(state, lab ? state.memoryLab->write(pid, offset, value, segment)
+            Result(state, lab ? state.memoryLab->write(pid, offset, value)
                               : dram.writePrivate(pid, offset, value));
         else {
-            const auto result = op == "translate" ? state.memoryLab->translate(pid, offset, segment)
-                                : lab             ? state.memoryLab->read(pid, offset, segment)
-                                                  : dram.readPrivate(pid, offset);
+            const auto result =
+                lab ? state.memoryLab->read(pid, offset) : dram.readPrivate(pid, offset);
             if (result) AppendTerminal(state, std::to_string(*result));
             else
                 Result(state, false);
@@ -412,9 +513,7 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
         const int units = args.number();
         args.end();
         Result(state, state.memoryLab->allocate(pid, units));
-    } else if (op == "segments")
-        Result(state, state.memoryLab->allocateSegments(pid, args.numbers()));
-    else {
+    } else {
         args.end();
         if (op == "free") Result(state, state.memoryLab->release(pid));
         else if (op == "out")
@@ -471,8 +570,10 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
         for (const auto* line :
              {"help fs       文件、目录、权限、记录、磁盘统计和缓存",
               "help thread   用户线程的创建、列表、让出和撤销", "help ipc      具名共享区与邮箱",
-              "help pipe     管道读写和端点管理", "help resource 资源申请、银行家算法和死锁恢复",
-              "help mem      当前进程的真实主存", "help memlab   独立的分区、分页、分段、交换实验",
+              "help pipe     管道读写和端点管理",
+              "help resource 资源与死锁；resource demo 演示银行家算法",
+              "help mem      当前进程的真实主存",
+              "help memlab   内存实验；memlab demo 演示 FIFO 换页",
               "help disk     FCFS / SSTF / SCAN 磁盘调度"})
             AppendTerminal(state, line);
         return;
@@ -496,16 +597,18 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "ipc read <PID> <名称> <偏移>；ipc write <PID> <名称> <偏移> <值>",
           "pipe create <读PID> <写PID> <容量>；pipe read <ID> <PID>；pipe write <ID> <PID> <值>",
           "pipe close <ID> <PID> <r|w>；pipe share <ID> <所有者PID> <目标PID> <r|w>",
+          "resource demo 独立演示银行家算法；resource table 查看当前资源表和安全序列",
           "resource init <ordered|banker|detection> <总量...>；resource register <PID> "
           "<最大需求...>",
           "resource request|release <PID> <数量...>；resource remove <PID>",
           "resource available|safe|deadlock|recover（recover 会终止内核选出的受害进程）",
           "IPC WouldBlock、资源 Waiting 尚无 CPU 指令/PCB 阻塞接入，终端只返回模块结果",
           "mem partitions；mem read <PID> <偏移>；mem write <PID> <偏移> <值>（真实进程主存）",
-          "memlab init <first|best> <容量> <交换容量> | init paged <容量> <页大小> | init "
-          "segmented <容量>",
-          "memlab alloc <ID> <大小>；segments <ID> <各段大小...>；free|out|in <ID>；partitions",
-          "memlab read|translate <ID> <偏移> [段号]；write <ID> <偏移> <值> [段号]（独立内存实验）",
+          "memlab demo 演示 FIFO；memlab stats 查看缺页、置换和写回次数",
+          "memlab init <first|best> <容量> <交换容量>；仅动态分区支持 out|in <ID>",
+          "memlab init <paged|demand-paged> <容量> <页大小>；请求分页在读写时调入",
+          "memlab alloc <ID> <大小>；free <ID>；partitions",
+          "memlab read|translate <ID> <偏移>；write <ID> <偏移> <值>",
           "disk <fcfs|sstf|scan> <起始磁道> <请求...>（现有磁盘调度算法）"})
         if (std::string_view(line).starts_with(std::string(module) + " "))
             AppendTerminal(state, line);
