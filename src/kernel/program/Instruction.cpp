@@ -26,6 +26,8 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         instruction.type = WRITE;
     } else if (operation == "JUMP") {
         instruction.type = JUMP;
+    } else if (operation == "LOOP") {
+        instruction.type = LOOP;
     } else if (operation == "P") {
         instruction.type = P;
     } else if (operation == "V") {
@@ -46,7 +48,7 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         if (!(input >> instruction.argument)) {
             throw std::invalid_argument("指令需要一个整数参数：" + operation);
         }
-        if (instruction.type == JUMP) {
+        if (instruction.type == JUMP || instruction.type == LOOP) {
             if (instruction.argument < 0) {
                 throw std::invalid_argument("跳转目标不能为负数：" + operation);
             }
@@ -65,6 +67,9 @@ Instruction Instruction::parseInstruction(const std::string& line) {
 
     if ((instruction.type == WRITE || instruction.type == SEND) && !(input >> instruction.value)) {
         throw std::invalid_argument(operation + " 需要一个整数值");
+    }
+    if (instruction.type == LOOP && (!(input >> instruction.value) || instruction.value <= 0)) {
+        throw std::invalid_argument("LOOP 的总轮数必须为正整数");
     }
 
     std::string extra;

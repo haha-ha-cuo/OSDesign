@@ -123,14 +123,25 @@ CPU::State CPU::execute(Instruction instruction, Core* core) {
             return CONTINUE;
 
         case Instruction::JUMP:
+        case Instruction::LOOP: {
             if (pcb->process == nullptr || pcb->instructionRemainingTicks != 0 ||
                 instruction.argument < 0 ||
                 static_cast<std::size_t>(instruction.argument) >= pcb->process->programs.size()) {
                 return ERROR;
             }
-            pcb->programCounter = static_cast<std::size_t>(instruction.argument);
+            auto nextPC = static_cast<std::size_t>(instruction.argument);
+            if (instruction.type == Instruction::LOOP) {
+                if (instruction.value <= 0) return ERROR;
+                auto& completed = pcb->loopCounts[pcb->programCounter];
+                if (++completed == instruction.value) {
+                    completed = 0;
+                    nextPC = pcb->programCounter + 1;
+                }
+            }
+            pcb->programCounter = nextPC;
             ++pcb->CPUTime;
             return CONTINUE;
+        }
 
         case Instruction::REQUEST:
         case Instruction::RELEASE: {

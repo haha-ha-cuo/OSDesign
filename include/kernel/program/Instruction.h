@@ -14,6 +14,7 @@ public:
         ACCESS,
         WRITE,
         JUMP,
+        LOOP,
         P,
         V,
         REQUEST,
@@ -24,7 +25,7 @@ public:
 
     InstructionType type;
     int argument = 0;
-    int value = 0;
+    int value = 0; // WRITE 的写入值、SEND 的消息值或 LOOP 的总轮数（含首次执行）
 
     static Instruction parseInstruction(const std::string& line);
 };

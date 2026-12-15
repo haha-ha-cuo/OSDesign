@@ -163,11 +163,45 @@ void testJumpInstructions() {
     }
 }
 
+void testLoopInstructions() {
+    CPU cpu;
+    PCB pcb;
+    Process process;
+    pcb.state = PCB::RUNNING;
+    pcb.process = &process;
+    cpu.pcb = &pcb;
+    process.programs = {{Instruction::COMPUTE, 1},
+                        {Instruction::LOOP, 0, 2},
+                        {Instruction::LOOP, 0, 3},
+                        {Instruction::LOOP, 0, 1},
+                        {Instruction::Exit, 0}};
+
+    for (const auto instruction :
+         {Instruction{Instruction::LOOP, -1, 2}, Instruction{Instruction::LOOP, 5, 2},
+          Instruction{Instruction::LOOP, 0, 0}}) {
+        if (cpu.execute(instruction) != CPU::ERROR || pcb.programCounter != 0 || pcb.CPUTime != 0 ||
+            !pcb.loopCounts.empty()) {
+            throw std::runtime_error("非法 LOOP 改变了执行状态");
+        }
+    }
+
+    for (std::size_t expected : {1, 0, 1, 2, 0, 1, 0, 1, 2, 0, 1, 0, 1, 2, 3, 4}) {
+        if (cpu.execute(process.programs.at(pcb.programCounter)) != CPU::CONTINUE ||
+            pcb.programCounter != expected) {
+            throw std::runtime_error("LOOP 嵌套计数或最后一轮的顺序执行错误");
+        }
+    }
+    if (pcb.CPUTime != 16 || cpu.execute(process.programs.at(pcb.programCounter)) != CPU::END) {
+        throw std::runtime_error("LOOP 应每次消耗一个 tick，并在循环后执行 EXIT");
+    }
+}
+
 int main() {
     try {
         testDispatcherSwitching();
         testSharedBufferInstructions();
         testJumpInstructions();
+        testLoopInstructions();
         CPU cpu;
         if (cpu.execute({Instruction::COMPUTE, 1}) != CPU::ERROR) {
             throw std::runtime_error("空闲 CPU 不应执行指令");

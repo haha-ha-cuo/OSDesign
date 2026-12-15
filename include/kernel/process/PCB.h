@@ -4,6 +4,7 @@
 #include "kernel/process/FCB.h"
 #include <cstddef>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ public:
     int CPUTime = 0;
     int remainingTime;
     std::size_t programCounter = 0;
+    std::map<std::size_t, int> loopCounts; // 按 LOOP 指令地址记录已完成轮数
     int instructionRemainingTicks = 0;
     int ioRemainingTicks = 0;
     int exitCode = 0;

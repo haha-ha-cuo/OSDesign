@@ -123,6 +123,21 @@ void testKillCurrent() {
     expect(scheduler.finished(), "kill leaves runnable thread");
 }
 
+void testThreadLoopCounts() {
+    Fixture fixture;
+    UserThreadScheduler scheduler(&fixture.pcb, 1);
+    for (int rounds : {2, 3}) {
+        expect(scheduler.create("loop",
+                                {{Instruction::COMPUTE, 1}, {Instruction::LOOP, 0, rounds}}) > 0,
+               "线程应支持 LOOP");
+    }
+    for (int tick = 0; tick < 10; ++tick)
+        expect(scheduler.step(fixture.cpu), "线程循环执行失败");
+    expect(scheduler.finished() && scheduler.threads()[0].cpuTicks == 4 &&
+               scheduler.threads()[1].cpuTicks == 6,
+           "线程切换后应各自保留循环进度");
+}
+
 void testRejectUnsupported() {
     Fixture fixture;
     UserThreadScheduler scheduler(&fixture.pcb, 2);
@@ -136,6 +151,7 @@ void testRejectUnsupported() {
 int main() {
     try {
         testRoundRobin();
+        testThreadLoopCounts();
         testPreemptionSavesRemaining();
         testKillCurrent();
         testRejectUnsupported();

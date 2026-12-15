@@ -234,6 +234,17 @@ void TestSessionIsolationAndCancellation() {
     Require(interface::FindProcess(sem, next)->state == "结束", "删除 P 等待者后信号量队列损坏");
 }
 
+void TestProducerConsumerExit() {
+    auto state = interface::MakeDemoState();
+    for (int tick = 0; tick < 500; ++tick)
+        interface::AdvanceTick(state);
+    for (int index : {0, 1}) {
+        const auto& process = state.processes.at(index);
+        Require(process.state == "结束" && process.exitCode == 0 && process.cpuTime == 10 * 23,
+                "生产者和消费者应各执行十轮后正常退出");
+    }
+}
+
 void TestProducerConsumerRestart() {
     auto state = interface::MakeDemoState();
     int producer = state.processes[0].pid;
@@ -391,6 +402,7 @@ int main() {
         TestIoAndYield();
         TestSemaphoreAndSharedBuffer();
         TestSessionIsolationAndCancellation();
+        TestProducerConsumerExit();
         TestProducerConsumerRestart();
         TestCancellationAfterSemaphoreHandoff();
         TestCancellationPreservesPublishedData();

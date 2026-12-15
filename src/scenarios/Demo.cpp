@@ -80,16 +80,13 @@ int runDemo(bool producerConsumer) {
             }
 
             PCB* pcb = cpu.pcb;
-            // 每次 JUMP 前完成两个槽位的操作；演示在十次完整循环后注入 EXIT。
-            const bool roundsComplete =
-                producerConsumer && completedLoops[pcb == processes[0].pcb ? 0 : 1] == 10;
-            instruction = roundsComplete || pcb->programCounter == pcb->process->programs.size()
+            instruction = pcb->programCounter == pcb->process->programs.size()
                               ? Instruction{Instruction::Exit, 0}
                               : pcb->process->programs[pcb->programCounter];
             if (instruction.type == Instruction::COMPUTE ||
                 instruction.type == Instruction::ACCESS || instruction.type == Instruction::WRITE ||
-                instruction.type == Instruction::JUMP || instruction.type == Instruction::P ||
-                instruction.type == Instruction::V) {
+                instruction.type == Instruction::JUMP || instruction.type == Instruction::LOOP ||
+                instruction.type == Instruction::P || instruction.type == Instruction::V) {
                 break;
             }
 
@@ -165,9 +162,11 @@ int runDemo(bool producerConsumer) {
             }
         } else if (instruction.type == Instruction::JUMP) {
             std::cout << "JUMP target=" << instruction.argument;
+        } else if (instruction.type == Instruction::LOOP) {
+            std::cout << "LOOP target=" << instruction.argument;
             if (producerConsumer) {
                 const int loops = ++completedLoops[pcb == processes[0].pcb ? 0 : 1];
-                std::cout << " loops=" << loops << "/10";
+                std::cout << " loops=" << loops << "/" << instruction.value;
             }
         } else if (semaphore != nullptr) {
             std::cout << (instruction.type == Instruction::P ? "P " : "V ")
@@ -222,7 +221,7 @@ int runDemo(bool producerConsumer) {
         }
         std::cout << "PRODUCER_CONSUMER PASS produced=" << produced.size()
                   << " consumed=" << consumed.size() << " mutex=1 full=0 empty=2"
-                  << " jumps=" << completedLoops[0] + completedLoops[1]
+                  << " loops=" << completedLoops[0] + completedLoops[1]
                   << " mutex_waits=" << semaphoreWaits[Core::MUTEX]
                   << " full_waits=" << semaphoreWaits[Core::FULL]
                   << " empty_waits=" << semaphoreWaits[Core::EMPTY] << '\n';

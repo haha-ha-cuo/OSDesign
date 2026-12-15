@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ public:
         State state = State::Ready;
         std::vector<Instruction> program;
         std::size_t pc = 0;
+        std::map<std::size_t, int> loopCounts;
         int remainingTicks = 0;
         int cpuTicks = 0;
     };

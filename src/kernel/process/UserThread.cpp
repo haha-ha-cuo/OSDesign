@@ -10,6 +10,7 @@ bool UserThreadScheduler::allowed(const Instruction& instruction) {
     switch (instruction.type) {
         case Instruction::COMPUTE:
         case Instruction::JUMP:
+        case Instruction::LOOP:
         case Instruction::ACCESS:
         case Instruction::WRITE:
         case Instruction::Yield:
@@ -123,8 +124,9 @@ bool UserThreadScheduler::step(CPU& cpu) {
         return false;
     }
 
-    // CPU::execute 的 JUMP 用 PCB 当前程序做边界检查，因此临时换成线程程序。
+    // 跳转目标和循环进度都属于当前线程，执行期间切换到该线程的程序和计数器。
     std::swap(pcb_->process->programs, thread.program);
+    pcb_->loopCounts.swap(thread.loopCounts);
     pcb_->programCounter = thread.pc;
     pcb_->instructionRemainingTicks = thread.remainingTicks;
     pcb_->state = PCB::RUNNING;
@@ -133,6 +135,7 @@ bool UserThreadScheduler::step(CPU& cpu) {
     thread.pc = pcb_->programCounter;
     thread.remainingTicks = pcb_->instructionRemainingTicks;
     ++thread.cpuTicks;
+    pcb_->loopCounts.swap(thread.loopCounts);
     std::swap(pcb_->process->programs, thread.program);
 
     if (result == CPU::ERROR) {
