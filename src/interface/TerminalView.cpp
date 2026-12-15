@@ -24,9 +24,9 @@ using ftxui::vbox;
 constexpr int kVisibleLines = 32;
 constexpr int kMaxTerminalLines = 2000;
 
-const char* const kCommands[] = {"help", "ps",     "inspect",  "run",  "ls",     "cd",  "pwd",
-                                 "tick", "status", "clear",    "echo", "whoami", "fs",  "thread",
-                                 "ipc",  "pipe",   "resource", "mem",  "memlab", "disk"};
+const char* const kCommands[] = {"help", "ps",     "inspect",  "run",  "ls",     "cd",   "pwd",
+                                 "tick", "status", "clear",    "echo", "whoami", "fs",   "thread",
+                                 "ipc",  "pipe",   "resource", "mem",  "memlab", "disk", "demo"};
 
 std::string RemoveLastGlyph(std::string value) {
     if (value.empty()) return value;
@@ -93,6 +93,7 @@ void PrintProcessDetails(AppState& state, const ProcessInfo& process) {
                               " tick  退出码=" + std::to_string(process.exitCode));
     AppendTerminal(state, "程序=" + process.path);
     AppendTerminal(state, "等待原因=" + process.waitReason);
+    AppendTerminal(state, "最近读入值=" + std::to_string(process.lastReadValue));
     AppendTerminal(state, "线程=" + std::to_string(process.threads.size()));
     for (const ThreadInfo& thread : process.threads) {
         AppendTerminal(state, "  TID=" + std::to_string(thread.tid) + "  " + thread.state +
@@ -201,6 +202,7 @@ std::string TerminalPrompt(const AppState& state) {
 }
 
 void AppendTerminal(AppState& state, std::string textValue, bool error) {
+    state.terminalScroll = 0;
     TerminalLine line;
     line.text = std::move(textValue);
     line.error = error;
@@ -306,8 +308,9 @@ void PrintProcessInspection(AppState& state, int pid) {
 
 Element TerminalView::Render(const AppState& state) const {
     Elements lines;
-    const int begin = std::max(0, static_cast<int>(state.terminalLines.size()) - kVisibleLines);
-    for (int index = begin; index < static_cast<int>(state.terminalLines.size()); ++index) {
+    const int end = static_cast<int>(state.terminalLines.size()) - state.terminalScroll;
+    const int begin = std::max(0, end - kVisibleLines);
+    for (int index = begin; index < end; ++index) {
         const TerminalLine& line = state.terminalLines[static_cast<std::size_t>(index)];
         lines.push_back(text(line.text) | ftxui::color(line.error ? theme::kMuted : theme::kText));
     }
@@ -318,12 +321,12 @@ Element TerminalView::Render(const AppState& state) const {
         text(" ") | ftxui::inverted,
     });
 
+    // 窗口高度不足时优先保留最新输出和输入行。
+    lines.push_back(std::move(input) | ftxui::focus);
     return hbox({
         text("  "),
         vbox({
-            text(" "),
-            vbox(std::move(lines)),
-            std::move(input),
+            vbox(std::move(lines)) | ftxui::yframe | ftxui::yflex_shrink,
             filler(),
         }) | ftxui::flex,
         text("  "),
@@ -331,6 +334,12 @@ Element TerminalView::Render(const AppState& state) const {
 }
 
 bool TerminalView::OnEvent(AppState& state, const Event& event) {
+    if (event == Event::PageUp || event == Event::PageDown) {
+        const int maxScroll = std::max(0, static_cast<int>(state.terminalLines.size()) - 1);
+        const int delta = event == Event::PageUp ? 10 : -10;
+        state.terminalScroll = std::clamp(state.terminalScroll + delta, 0, maxScroll);
+        return true;
+    }
     if (event == Event::Return) {
         const std::string command = state.terminalInput;
         state.terminalInput.clear();
@@ -386,6 +395,7 @@ bool TerminalView::OnEvent(AppState& state, const Event& event) {
         return true;
     }
     if (event == Event::CtrlL) {
+        state.terminalScroll = 0;
         state.terminalLines.clear();
         return true;
     }

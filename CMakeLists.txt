@@ -49,6 +49,7 @@ add_library(osdesign_interface STATIC
         src/interface/FileExplorerView.cpp
         src/interface/FileModel.cpp
         src/interface/ModuleCommands.cpp
+        src/scenarios/ModuleDemo.cpp
         src/interface/Model.cpp
         src/interface/KernelSession.cpp
         src/interface/TerminalView.cpp

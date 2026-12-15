@@ -71,7 +71,37 @@ Core::State Core::releaseProcessMemory(const PCB& pcb) {
         return FAILURE;
     }
     ipc.removeProcess(pcb.pid);
+    if (resources) {
+        const auto granted = resources->removeProcess(pcb.pid);
+        if (granted) wakeGranted(*granted);
+    }
     return SUCCESS;
+}
+
+PCB* Core::findProcess(int pid) {
+    for (auto& pcb : dram.getPCBList()) {
+        if (pcb.state != PCB::BLANK && pcb.pid == pid) return &pcb;
+    }
+    return nullptr;
+}
+
+bool Core::sendMessage(int sender, int recipient, int value) {
+    if (!ipc.send(sender, recipient, value)) return false;
+    auto* receiver = findProcess(recipient);
+    if (receiver && receiver->wait == PCB::Wait::Message) {
+        receiver->lastReadValue = ipc.receive(recipient).value->value;
+        resume(receiver);
+    }
+    return true;
+}
+
+void Core::wakeGranted(std::span<const int> granted) {
+    for (int pid : granted) {
+        auto* pcb = findProcess(pid);
+        if (pcb && (pcb->wait == PCB::Wait::Resource || pcb->wait == PCB::Wait::Unsafe)) {
+            resume(pcb);
+        }
+    }
 }
 
 Core::State Core::setProcessReady(PCB* pcb) {
@@ -173,6 +203,11 @@ void Core::block(PCB* pcb, Semaphore* semaphore) {
 void Core::wakeup(PCB* pcb, Semaphore* semaphore) {
     pcb = semaphore->PCBlist.front();
     semaphore->PCBlist.pop_front();
+    resume(pcb);
+}
+
+void Core::resume(PCB* pcb) {
+    pcb->wait = PCB::Wait::None;
     if (pcb->state == PCB::BLOCK_SUSPENDED) {
         pcb->state = PCB::READY_SUSPENDED;
         return;

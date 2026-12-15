@@ -5,8 +5,10 @@
 #include "kernel/memory/Dram.h"
 #include "kernel/process/PCB.h"
 #include "kernel/process/Process.h"
+#include "kernel/resource/ResourceManager.h"
 #include <iosfwd>
 #include <list>
+#include <optional>
 #include <queue>
 #include <string>
 
@@ -29,7 +31,7 @@ public:
      */
     State createProcess(PCB*& pcb, int memoryUnits = 1);
     State createChildProcess(PCB* pcb);
-    // 回收由本 Core 创建且已处于 END 状态的进程的私有内存和 IPC 引用，保留 PCB 供统计。
+    // 回收 END 进程的内存、IPC 和资源，保留 PCB 供统计。
     State releaseProcessMemory(const PCB& pcb);
     State setProcessReady(PCB* pcb);
     State loadfile(Process* process, const std::string& filename);
@@ -37,6 +39,11 @@ public:
     State loadProgram(Process* process, std::istream& input);
     Dram dram;
     IpcManager ipc;
+    std::optional<ResourceManager> resources;
+    // 邮箱已有接收者等待时直接完成其 RECV，否则保留消息供稍后读取。
+    bool sendMessage(int sender, int recipient, int value);
+    // 资源管理器已经分配完毕，只唤醒因 REQUEST 阻塞的进程。
+    void wakeGranted(std::span<const int> granted);
     int pid_ = 1;
     int allocatePid() { return pid_++; }
     inline static std::queue<PCB*> blockedProcesses;
@@ -59,6 +66,10 @@ public:
      * 换出失败时保留状态和队列，成功后保留 PCB 执行现场。
      */
     State suspendProcess(PCB* targetPcb);
+
+private:
+    PCB* findProcess(int pid);
+    static void resume(PCB* pcb);
 };
 
 #endif

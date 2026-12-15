@@ -176,8 +176,8 @@ Element TableHeader() {
     cells.push_back(theme::Cell("CPU(t)", kCpuTimeWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("内存", kMemoryWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("PC", kPcWidth) | ftxui::color(theme::kMuted));
-    cells.push_back(theme::Cell("程序路径", kPathWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("等待原因", kWaitWidth) | ftxui::color(theme::kMuted));
+    cells.push_back(theme::Cell("程序路径", kPathWidth) | ftxui::color(theme::kMuted));
     cells.push_back(filler());
     return hbox(std::move(cells)) | ftxui::bgcolor(theme::kHeader);
 }
@@ -194,8 +194,8 @@ Element ProcessRow(const ProcessInfo& process, bool selected, bool striped) {
     cells.push_back(theme::Cell(std::to_string(process.cpuTime), kCpuTimeWidth));
     cells.push_back(theme::Cell(std::to_string(process.memoryUnits), kMemoryWidth));
     cells.push_back(theme::Cell(PadNumber(process.pc, 2), kPcWidth));
-    cells.push_back(theme::Cell(ShortenText(process.path, kPathWidth - 1), kPathWidth));
     cells.push_back(theme::Cell(ShortenText(process.waitReason, kWaitWidth - 1), kWaitWidth));
+    cells.push_back(theme::Cell(ShortenText(process.path, kPathWidth - 1), kPathWidth));
     cells.push_back(filler());
     return hbox(std::move(cells)) | ftxui::bgcolor(rowBackground) | ftxui::color(theme::kText);
 }
@@ -291,7 +291,8 @@ Element LogPanel(const AppState& state) {
             text("  "),
             text(entry.process.empty() ? "system" : entry.process) | ftxui::color(theme::kText),
             text("  "),
-            text(entry.message) | ftxui::color(theme::kText),
+            text(entry.action.empty() ? entry.message : entry.action + " → " + entry.message) |
+                ftxui::color(theme::kText),
         }));
     }
     lines.push_back(filler());

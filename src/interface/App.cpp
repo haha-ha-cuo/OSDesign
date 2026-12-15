@@ -194,11 +194,15 @@ void AppComponent::OnAnimation(ftxui::animation::Params& params) {
         return;
     }
     animationAccumulator_ += params.duration().count();
-    while (animationAccumulator_ >= 0.1F) {
+    // 联动演示放慢播放速度，模拟时钟和调度规则仍由内核控制。
+    const float interval = state_.systemDemo ? 0.8F : 0.1F;
+    while (state_.running && animationAccumulator_ >= interval) {
         AdvanceTick(state_);
-        animationAccumulator_ -= 0.1F;
+        animationAccumulator_ -= interval;
     }
-    ftxui::animation::RequestAnimationFrame();
+    if (state_.running) ftxui::animation::RequestAnimationFrame();
+    else
+        animationAccumulator_ = 0.0F;
 }
 
 bool AppComponent::HandleGlobalEvent(const Event& event) {

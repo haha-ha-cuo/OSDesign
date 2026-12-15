@@ -1,6 +1,7 @@
 #include "interface/Model.h"
 
 #include "interface/Theme.h"
+#include "scenarios/ModuleDemo.h"
 
 #include <ftxui/screen/string.hpp>
 
@@ -82,7 +83,8 @@ AppState MakeDemoState() {
     };
     for (const auto* path : {"/examples", "/home", "/home/student", "/logs"})
         check(state.files->mkdir(path, 0));
-    for (const auto* name : {"consumer.txt", "producer.txt", "fcfs_cpu.txt", "fcfs_io.txt"}) {
+    for (const auto* name : {"consumer.txt", "producer.txt", "fcfs_cpu.txt", "fcfs_io.txt",
+                             "task_a.txt", "task_b.txt"}) {
         std::ifstream input(std::string(OSDESIGN_EXAMPLES_DIR) + "/" + name);
         if (!input) throw std::runtime_error(std::string("无法读取示例：") + name);
         const std::string content(std::istreambuf_iterator<char>(input), {});
@@ -111,13 +113,16 @@ AppState MakeDemoState() {
     return state;
 }
 
-void AppendLog(AppState& state, int pid, std::string message) {
+static void AppendEvent(AppState& state, KernelSession::Event event) {
     LogEntry entry;
-    entry.tick = state.tick;
-    if (pid != 0) {
-        if (const ProcessInfo* process = FindProcess(state, pid)) entry.process = process->name;
+    entry.tick = event.tick;
+    if (event.pid != 0) {
+        if (const ProcessInfo* process = FindProcess(state, event.pid))
+            entry.process = process->name;
     }
-    entry.message = std::move(message);
+    entry.message = std::move(event.message);
+    entry.action = std::move(event.action);
+    if (state.systemDemo && !entry.action.empty()) PrintSystemStep(state, entry);
     state.logs.push_back(std::move(entry));
     if (static_cast<int>(state.logs.size()) > kMaxLogLines) {
         state.logs.erase(state.logs.begin(),
@@ -125,9 +130,14 @@ void AppendLog(AppState& state, int pid, std::string message) {
     }
 }
 
+void AppendLog(AppState& state, int pid, std::string message) {
+    AppendEvent(state, {state.tick, pid, std::move(message), {}});
+}
+
 void SyncKernelState(AppState& state) {
     state.tick = state.kernel->tick();
     state.memoryUsedUnits = state.kernel->memoryUsed();
+    std::vector<std::pair<int, std::string>> wakeups;
     for (const auto& [pid, entry] : state.kernel->entries()) {
         auto* process = FindProcess(state, pid);
         if (!process) {
@@ -137,8 +147,15 @@ void SyncKernelState(AppState& state) {
             process->cpuWindow.assign(state.cpuBusyWindow.size(), false);
         }
         const auto& pcb = *entry.process.pcb;
-        if (pcb.state == PCB::END && process->state != "结束" && state.resources)
-            state.resources->removeProcess(pid);
+        const auto previousWait = process->wait;
+        process->wait = pcb.wait;
+        if (previousWait != PCB::Wait::None && pcb.wait == PCB::Wait::None) {
+            const std::string reason = previousWait == PCB::Wait::Message
+                                           ? "收到消息 " + std::to_string(pcb.lastReadValue)
+                                           : "资源申请获批";
+            wakeups.emplace_back(
+                pid, reason + (pcb.state == PCB::READY_SUSPENDED ? "，等待换入" : "，恢复就绪"));
+        }
         process->threads.clear();
         if (entry.threads) {
             for (const auto& thread : entry.threads->threads()) {
@@ -179,21 +196,30 @@ void SyncKernelState(AppState& state) {
                 process->waitReason = "就绪挂起；等待激活";
                 break;
             case PCB::BLOCK:
-                process->state = "阻塞";
-                process->waitReason = pcb.IOtag ? "I/O" : "信号量";
-                break;
             case PCB::BLOCK_SUSPENDED:
-                process->state = "挂起";
-                process->waitReason = pcb.IOtag ? "阻塞挂起；等待 I/O" : "阻塞挂起；等待信号量";
+                process->state = pcb.state == PCB::BLOCK ? "阻塞" : "挂起";
+                switch (pcb.wait) {
+                    case PCB::Wait::Message: process->waitReason = "邮箱消息"; break;
+                    case PCB::Wait::Resource: process->waitReason = "可用资源不足"; break;
+                    case PCB::Wait::Unsafe: process->waitReason = "银行家：试分配不安全"; break;
+                    case PCB::Wait::None:
+                        if (pcb.state == PCB::BLOCK_SUSPENDED)
+                            process->waitReason = pcb.IOtag ? "等待 I/O" : "等待信号量";
+                        else
+                            process->waitReason = pcb.IOtag ? "I/O" : "信号量";
+                        break;
+                }
+                if (pcb.state == PCB::BLOCK_SUSPENDED)
+                    process->waitReason = "阻塞挂起；" + process->waitReason;
                 break;
             case PCB::END: process->state = "结束"; break;
             default: process->state = "创建"; break;
         }
     }
-    for (auto& event : state.kernel->TakeEvents()) {
-        AppendLog(state, event.pid, std::move(event.message));
-        state.logs.back().tick = event.tick;
-    }
+    for (auto& event : state.kernel->TakeEvents())
+        AppendEvent(state, std::move(event));
+    for (auto& [pid, message] : wakeups)
+        AppendEvent(state, {state.tick, pid, std::move(message), "唤醒进程"});
 }
 
 void AdvanceTick(AppState& state) {
@@ -204,13 +230,33 @@ void AdvanceTick(AppState& state) {
         if (process.cpuWindow.size() > kCpuWindow) process.cpuWindow.pop_front();
     }
     AppendCpuSample(state, busyPid != 0);
+    if (state.systemDemo && !state.kernel->runningPid() && state.kernel->readyPids().empty()) {
+        // I/O 可自行完成；只有资源或邮箱等待时，空转无法推进演示。
+        bool finished = true;
+        for (const auto& [pid, entry] : state.kernel->entries()) {
+            if (entry.process.pcb->IOtag) return;
+            if (entry.process.pcb->state != PCB::END) finished = false;
+        }
+        if (finished) {
+            const auto free = state.memoryTotalUnits - state.memoryUsedUnits;
+            const auto available = state.kernel->resources()->available()[0];
+            AppendEvent(state, {state.tick, 0,
+                                "可用资源 " + std::to_string(available) + " 份，空闲主存 " +
+                                    std::to_string(free) + " 单元",
+                                "运行结束"});
+        } else {
+            AppendEvent(state, {state.tick, 0, "没有可运行进程，仍有进程等待", "运行暂停"});
+        }
+        state.running = false;
+        state.systemDemo = false;
+    }
 }
 
-void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum) {
-    state.resources.reset();
+static void ResetKernel(AppState& state, SchedulePolicy policy, int quantum) {
     state.kernel = std::make_unique<KernelSession>();
     state.tick = 0;
     state.running = false;
+    state.systemDemo = false;
     state.policy = policy;
     state.timeQuantum = std::clamp(quantum, 1, 20);
     state.cpuBusyWindow.clear();
@@ -222,6 +268,27 @@ void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum)
     state.processFilter.clear();
     state.processSearch = false;
     state.logs.clear();
+}
+
+void StartSystemDemo(AppState& state) {
+    ResetKernel(state, SchedulePolicy::Rr, 1);
+    auto& resources = state.kernel->resources().emplace(ResourceManager::Quantities{3},
+                                                        ResourceManager::Policy::Banker);
+    std::string error;
+    auto* first = AddProcess(state, "P1", "/examples/task_a.txt", error, 4);
+    if (!first) throw std::invalid_argument("task_a.txt：" + error);
+    resources.registerProcess(first->pid, {3});
+    auto* second = AddProcess(state, "P2", "/examples/task_b.txt", error, 3);
+    if (!second) throw std::invalid_argument("task_b.txt：" + error);
+    resources.registerProcess(second->pid, {2});
+    SelectProcess(state, 1);
+    state.systemDemo = true;
+    state.running = true;
+    PrintSystemLog(state);
+}
+
+void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum) {
+    ResetKernel(state, policy, quantum);
     for (const auto& [name, file] :
          std::vector<std::pair<std::string, std::string>>{{"producer", "producer.txt"},
                                                           {"consumer", "consumer.txt"},
@@ -312,7 +379,8 @@ int VisibleProcessPosition(const AppState& state) {
     return -1;
 }
 
-ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error) {
+ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error,
+                        int memoryUnits) {
     const auto* file = FindFile(state, path);
     if (!file || file->directory || file->kind != "程序") {
         error = "程序文件不存在或类型错误";
@@ -324,7 +392,7 @@ ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std
         error = FileStatusText(status);
         return nullptr;
     }
-    const int pid = state.kernel->Create(name, path, source, error);
+    const int pid = state.kernel->Create(name, path, source, error, memoryUnits);
     SyncKernelState(state);
     if (!pid) return nullptr;
     state.processFilter.clear();
@@ -339,7 +407,6 @@ void RemoveProcess(AppState& state, int pid) {
     if (iterator == state.processes.end()) return;
     AppendLog(state, pid, iterator->state + " → END；进程已结束");
     const int position = static_cast<int>(std::distance(state.processes.begin(), iterator));
-    if (state.resources) state.resources->removeProcess(pid);
     state.kernel->Remove(pid);
     SyncKernelState(state);
     state.processes.erase(iterator);

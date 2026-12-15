@@ -59,6 +59,15 @@ SUMMARY state=RUNNING CPU=1 elapsed=1 remaining=2
 | `EXIT 0` | 整数退出码 | 保存退出码，进入 END |
 | `ACCESS 0` | 共享缓冲区下标 | 读取到当前 PCB 的 `lastReadValue`，消耗一个 CPU tick |
 | `WRITE 0 42` | 下标、整数写入值 | 写入共享缓冲区，消耗一个 CPU tick |
+| `REQUEST 1` | 正整数份数 | 申请资源；可用量不足或银行家试分配不安全时进入 BLOCK |
+| `RELEASE 2` | 正整数份数 | 归还持有的资源，重试排队的请求并唤醒获批进程 |
+| `SEND 1 42` | 接收 PID、整数消息 | 向 P1 投递消息；若 P1 正在等消息，直接完成它的接收 |
+| `RECV` | 无 | 从本进程邮箱取出最早的消息，值存入 `lastReadValue`；空邮箱时进入 BLOCK |
+
+在交互界面的模拟终端用 `demo system` 加载并自动运行 [task_a.txt](../examples/task_a.txt) 和 [task_b.txt](../examples/task_b.txt)。终端逐拍显示指令及实际结果，运行结束后自动停止。
+这四条进程指令每次成功执行或进入等待均占 1 个 CPU tick。等待时 PC 已前进，内核交付资源或消息后从下一条继续。`inspect 1` 可查看等待原因和最近读入值。
+
+`REQUEST` 和 `RELEASE` 只支持一种资源。自定义程序应先暂停，创建进程后用 `resource init banker 3` 初始化，再用 `resource register 1 3` 等命令按实际 PID 登记最大需求，随后开始调度。未登记、超出最大需求、归还超量或发送给无效 PID 会导致执行错误并退出。多种资源可用终端的向量命令演示。
 
 `ACCESS` 的参数表示 `Dram::buffer` 的元素下标，不是执行时间。
 例如 `ACCESS 0` 和 `ACCESS 9999` 分别表示访问当前缓冲区的首项和末项。

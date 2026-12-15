@@ -12,7 +12,8 @@ public:
     int id;
     PCB* pcb = nullptr;
     enum State { ERROR, IO, END, CONTINUE, YIELDED, BLOCKED };
-    State execute(Instruction instruction);
+    // 资源和邮箱指令需要当前进程所属的内核，其他指令可独立执行。
+    State execute(Instruction instruction, Core* core = nullptr);
     void contextShifter();
     // 退出时释放互斥锁；中途结束时也归还还未通过 V 交出的缓冲区许可。
     void releaseProcessSemaphores(PCB* process, bool interrupted);

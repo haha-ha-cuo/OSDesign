@@ -13,6 +13,9 @@ class PCB {
 public:
     enum State { READY, RUNNING, BLOCK, CREATING, END, BLANK, READY_SUSPENDED, BLOCK_SUSPENDED };
     State state = BLANK;
+    // 区分等待内核交付的资源或消息，避免把其他原因阻塞的进程唤醒。
+    enum class Wait { None, Resource, Unsafe, Message };
+    Wait wait = Wait::None;
     int pid;
     std::string name;
     int ppid;

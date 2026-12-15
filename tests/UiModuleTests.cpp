@@ -1,6 +1,7 @@
 #include "interface/App.h"
 #include "interface/TerminalView.h"
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 namespace {
@@ -144,7 +145,7 @@ void TestIpcAndResources() {
     LastContains(state, "sender=1 value=42");
     Command(state, "ipc recv 2");
     LastContains(state, "WouldBlock");
-    Require(FindProcess(state, 2)->state == "就绪", "未实现的 IPC 阻塞被 UI 伪造");
+    Require(FindProcess(state, 2)->state == "就绪", "终端接收不应阻塞进程");
     Command(state, "ipc create 1 area 2");
     Command(state, "ipc attach 2 area");
     Command(state, "ipc write 1 area 1 99");
@@ -180,7 +181,8 @@ void TestIpcAndResources() {
     Command(state, "ipc send 1 2 1");
     Require(state.terminalLines.back().error, "退出后 IPC 引用未回收");
     RemoveProcess(state, 1);
-    Require(state.resources->available()[0] == 1 && state.resources->available()[1] == 1,
+    Require(state.kernel->resources()->available()[0] == 1 &&
+                state.kernel->resources()->available()[1] == 1,
             "进程退出未回收资源台账");
 
     auto banker = TwoProcesses();
@@ -192,7 +194,7 @@ void TestIpcAndResources() {
     Command(banker, "resource request 1 1");
     LastContains(banker, "试分配后无安全序列");
     Command(banker, "resource table");
-    LastContains(banker, "安全序列=[2, 1]");
+    LastContains(banker, "安全序列：P2 → P1");
     Command(banker, "resource safe");
     LastContains(banker, "[2, 1]");
     Command(banker, "resource init ordered 1 1");
@@ -206,18 +208,108 @@ void TestModuleDemos() {
     AppState state;
     Command(state, "resource demo");
     Command(state, "memlab demo");
-    Require(!state.resources && !state.memoryLab, "演示不应占用用户的实验实例");
+    Require(!state.kernel->resources() && !state.memoryLab, "演示不应占用用户的实验实例");
     std::string output;
     for (const auto& line : state.terminalLines)
         output += line.text + "\n";
-    Require(output.find("尚需=[2]  等待=[1]") != std::string::npos &&
-                output.find("安全序列=[2, 1]") != std::string::npos &&
-                output.find("自动批准的 PID=[1]") != std::string::npos,
-            "银行家演示应展示等待、当前安全序列和重试结果");
-    Require(output.find("页帧=[2, 1]") != std::string::npos &&
-                output.find("页帧=[2, 0]  读出 42") != std::string::npos,
-            "FIFO 命中不应改变置换顺序，重新调入应恢复原值");
-    LastContains(state, "缺页=4  置换=2  写回=1");
+    std::istringstream lines(output);
+    std::string checks;
+    std::string word;
+    while (lines >> word)
+        checks += word + " ";
+    std::size_t next = 0;
+    for (const auto* expected :
+         {"P1 REQUEST 1 → 试分配 Process Work Need Allocation Work+Alloc Finish",
+          "P1 2 2 1 3 true P2 3 2 0 3 true", "安全序列：P1 → P2 Allocation=(1,0) Available=2",
+          "P2 REQUEST 1 → 试分配 Process Work Need Allocation Work+Alloc Finish",
+          "P2 1 1 1 2 true P1 2 2 1 3 true", "安全序列：P2 → P1 Allocation=(1,1) Available=1",
+          "P1 REQUEST 1 → 试分配 Process Work Need Allocation Work+Alloc Finish",
+          "P1 0 1 2 - false P2 0 1 1 - false", "撤销试分配，P1 等待 Allocation=(1,1) Available=1",
+          "P2 REQUEST 1 → 试分配 Process Work Need Allocation Work+Alloc Finish",
+          "P2 0 0 2 2 true P1 2 2 1 3 true", "安全序列：P2 → P1 Allocation=(1,2) Available=0",
+          "P2 RELEASE 2 → 自动批准 P1 Allocation=(2,0) Available=1",
+          "P1 RELEASE 2 → 全部归还 Allocation=(0,0) Available=3"}) {
+        next = checks.find(expected, next);
+        Require(next != std::string::npos,
+                "银行家演示的检查顺序或实际分配错误：" + std::string(expected));
+        ++next;
+    }
+    std::istringstream table(output);
+    std::string cell;
+    while (table >> cell && cell != "淘汰页号") {
+    }
+    for (const auto* victim : {"-", "-", "-", "0", "1"})
+        Require((table >> cell) && cell == victim, "第三次访问命中后 FIFO 仍应先淘汰第 0 页");
+    Require(output.find("缺页=4  置换=2  写回=1") != std::string::npos,
+            "FIFO 演示应给出缺页、置换和写回统计");
+    LastContains(state, "缺页率 80.00%；第 0 页写入 42，重新读出 42");
+}
+
+void TestSystemDemo() {
+    auto state = MakeDemoState();
+    Command(state, "demo system");
+    Require(state.running && state.tick == 0 && state.processes.size() == 2 &&
+                state.memoryUsedUnits == 7,
+            "联动演示应自动启动并为两个进程分配主存");
+    Command(state, "mem partitions");
+    LastContains(state, "已用 7  空闲 9  利用率 43.75%");
+    Command(state, "tick 3");
+    const auto& bank = *state.kernel->resources();
+    const auto& first = *FindProcess(state, 1);
+    Require(first.state == "阻塞" && first.wait == PCB::Wait::Unsafe && first.pc == 2 &&
+                bank.available()[0] == 1 && bank.table().at(1).allocation[0] == 1 &&
+                bank.table().at(1).pending[0] == 1 && state.kernel->runningPid() == 2,
+            "不安全申请应保留原分配并切换到 P2");
+    Command(state, "resource table");
+    LastContains(state, "当前安全序列：P2 → P1");
+    Command(state, "tick 2");
+    Require(state.kernel->runningPid() == 1 && bank.table().at(1).pending.empty() &&
+                bank.table().at(1).allocation[0] == 2 && first.pc == 2,
+            "P2 释放后应交付资源并从下一条指令继续");
+    Command(state, "tick");
+    Require(first.state == "阻塞" && first.wait == PCB::Wait::Message &&
+                state.kernel->runningPid() == 2,
+            "空邮箱应阻塞 P1");
+    Command(state, "tick");
+    Require(state.kernel->runningPid() == 1 && first.lastReadValue == 42 && first.pc == 3,
+            "SEND 应直接完成等待中的 RECV");
+    Command(state, "ipc recv 1");
+    LastContains(state, "WouldBlock");
+    Command(state, "tick 3");
+    Require(first.state == "结束" && first.exitCode == 0 && first.cpuTime == 5 &&
+                FindProcess(state, 2)->state == "结束" && bank.table().empty() &&
+                bank.available()[0] == 3 && state.memoryUsedUnits == 0 &&
+                state.kernel->memory().memoryPartitions().size() == 1,
+            "联动演示结束后应归还全部资源并合并空闲分区");
+    Require(!state.running && !state.systemDemo, "联动演示未自动结束");
+    Command(state, "demo log");
+    LastContains(state, "可用资源 3 份，空闲主存 16 单元");
+}
+
+void TestExternalWakeup() {
+    auto state = MakeDemoState();
+    Command(state, "demo system");
+    Command(state, "tick 3");
+    Command(state, "resource init banker 4");
+    Require(state.terminalLines.back().error, "不应丢弃被阻塞进程的请求");
+    RemoveProcess(state, 2);
+    Require(state.kernel->readyPids() == std::deque<int>{1} &&
+                state.kernel->resources()->table().at(1).allocation[0] == 2,
+            "撤销资源持有者应唤醒等待进程");
+    Command(state, "tick");
+    Command(state, "ipc send 1 1 17");
+    Require(state.kernel->readyPids() == std::deque<int>{1} &&
+                FindProcess(state, 1)->lastReadValue == 17,
+            "终端投递应唤醒正在接收的进程");
+
+    Command(state, "demo system");
+    Command(state, "tick 3");
+    Command(state, "ipc send 2 1 -7");
+    Require(FindProcess(state, 1)->wait == PCB::Wait::Unsafe && state.kernel->readyPids().empty(),
+            "提前发来的消息不能唤醒等待资源的进程");
+    Command(state, "tick 3");
+    Require(FindProcess(state, 1)->lastReadValue == -7 && FindProcess(state, 1)->state == "就绪",
+            "RECV 应直接读取队列中已有的消息");
 }
 
 void TestDemandMemoryCommands() {
@@ -270,7 +362,8 @@ void TestMemoryAndReset() {
     ResetProcessSimulation(state, SchedulePolicy::Rr, 2);
     std::string content;
     ReadFileContent(state, "/notes", content);
-    Require(content == "preserved" && !state.resources, "进程重置破坏文件系统或保留旧资源 PID");
+    Require(content == "preserved" && !state.kernel->resources(),
+            "进程重置破坏文件系统或保留旧资源 PID");
 }
 } // namespace
 
@@ -280,6 +373,8 @@ int main() {
         TestThreads();
         TestIpcAndResources();
         TestModuleDemos();
+        TestSystemDemo();
+        TestExternalWakeup();
         TestDemandMemoryCommands();
         TestMemoryAndReset();
         std::cout << "UI 文件、线程、IPC、资源和内存模块接入测试通过\n";

@@ -26,12 +26,21 @@ public:
         std::vector<int> granted; // 资源释放后按等待顺序获批的 PID。
     };
 
+    struct SafetyStep {
+        int pid;
+        Quantities work;
+        Quantities need;
+        Quantities allocation;
+        bool finished;
+    };
+    using SafetyTrace = std::vector<SafetyStep>;
+
     // 资源编号由 total 中的顺序决定，每种资源必须有正数份。
     ResourceManager(Quantities total, Policy policy);
 
     bool registerProcess(int pid, Quantities maximum);
-    // 合法但暂时不能分配的请求会入队，返回 Waiting。
-    RequestResult request(int pid, std::span<const int> amounts);
+    // 合法但暂时不能分配的请求会入队。可选的 trace 记录本次试分配的安全性检查。
+    RequestResult request(int pid, std::span<const int> amounts, SafetyTrace* trace = nullptr);
     // 空值表示无效操作；成功时返回此次释放后获批的等待者。
     std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
     std::optional<std::vector<int>> removeProcess(int pid);
@@ -50,10 +59,11 @@ public:
 
 private:
     bool validAmounts(std::span<const int> amounts) const;
-    bool canGrant(int pid, std::span<const int> amounts) const;
+    bool canGrant(int pid, std::span<const int> amounts, SafetyTrace* trace = nullptr) const;
     void grant(ProcessResources& process, std::span<const int> amounts);
     std::vector<int> retryWaiters();
-    std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> trial) const;
+    std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> trial,
+                                              SafetyTrace* trace = nullptr) const;
 
     Quantities total_;
     Policy policy_;

@@ -55,7 +55,7 @@ void CPU::releaseProcessSemaphores(PCB* process, bool interrupted) {
     }
 }
 
-CPU::State CPU::execute(Instruction instruction) {
+CPU::State CPU::execute(Instruction instruction, Core* core) {
     if (pcb == nullptr || pcb->state != PCB::RUNNING) {
         return ERROR;
     }
@@ -132,6 +132,39 @@ CPU::State CPU::execute(Instruction instruction) {
             ++pcb->CPUTime;
             return CONTINUE;
 
+        case Instruction::REQUEST:
+        case Instruction::RELEASE: {
+            if (!core || !core->resources) return ERROR;
+            auto& resources = *core->resources;
+            const std::array amount{instruction.argument};
+            if (instruction.type == Instruction::REQUEST) {
+                const auto result = resources.request(pcb->pid, amount);
+                if (result == ResourceManager::RequestResult::Rejected) return ERROR;
+                if (result == ResourceManager::RequestResult::Waiting) {
+                    pcb->wait =
+                        resources.hasAvailable(amount) ? PCB::Wait::Unsafe : PCB::Wait::Resource;
+                }
+            } else {
+                const auto granted = resources.release(pcb->pid, amount);
+                if (!granted) return ERROR;
+                core->wakeGranted(*granted);
+            }
+            break;
+        }
+        case Instruction::SEND:
+            if (!core || !core->sendMessage(pcb->pid, instruction.argument, instruction.value))
+                return ERROR;
+            break;
+        case Instruction::RECV: {
+            if (!core) return ERROR;
+            const auto message = core->ipc.receive(pcb->pid);
+            if (message.status == IpcManager::Status::WouldBlock) pcb->wait = PCB::Wait::Message;
+            else if (message.value)
+                pcb->lastReadValue = message.value->value;
+            else
+                return ERROR;
+            break;
+        }
         case Instruction::P:
         case Instruction::V: {
             const int index = instruction.argument;
@@ -154,4 +187,10 @@ CPU::State CPU::execute(Instruction instruction) {
 
         default: return ERROR;
     }
+    // REQUEST 和 RECV 的等待结果由内核直接交付，唤醒后不重复执行。
+    ++pcb->CPUTime;
+    ++pcb->programCounter;
+    if (pcb->wait == PCB::Wait::None) return CONTINUE;
+    pcb->state = PCB::BLOCK;
+    return BLOCKED;
 }

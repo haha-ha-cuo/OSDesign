@@ -23,12 +23,13 @@ public:
         int tick;
         int pid;
         std::string message;
+        std::string action;
     };
     KernelSession();
     KernelSession(const KernelSession&) = delete;
     KernelSession& operator=(const KernelSession&) = delete;
     int Create(const std::string& name, const std::string& path, const std::string& source,
-               std::string& error);
+               std::string& error, int memoryUnits = 1);
     // 推进一个时钟 tick，返回实际消耗 CPU 的 PID，空闲返回 0。
     int Step(bool roundRobin, int quantum);
     int CreateThreadProcess(const std::string& name, const std::string& path,
@@ -37,6 +38,9 @@ public:
     bool KillThread(int pid, int tid);
     bool YieldThread(int pid);
     IpcManager& ipc() { return core_.ipc; }
+    std::optional<ResourceManager>& resources() { return core_.resources; }
+    bool SendMessage(int sender, int recipient, int value);
+    void WakeGranted(std::span<const int> granted);
     Dram& memory() { return core_.dram; }
     // 支持就绪和阻塞进程；失败原因写入 error。
     bool Suspend(int pid, std::string& error);
@@ -54,7 +58,8 @@ private:
     class Scope;
     void Dispatch();
     void Finish(PCB* pcb, bool error);
-    void Record(int pid, std::string message);
+    void ReleaseMemory(PCB* pcb, std::string action);
+    void Record(int pid, std::string message, std::string action = {});
     Core core_;
     CPU cpu_;
     std::map<int, Entry> entries_;

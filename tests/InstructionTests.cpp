@@ -42,6 +42,10 @@ int main() {
             {"V 0", {Instruction::V, 0}},
             {"V 1", {Instruction::V, 1}},
             {"V 2", {Instruction::V, 2}},
+            {"REQUEST 2", {Instruction::REQUEST, 2}},
+            {"RELEASE 1", {Instruction::RELEASE, 1}},
+            {"SEND 2 -42", {Instruction::SEND, 2, -42}},
+            {"RECV", {Instruction::RECV}},
         };
         for (const auto& [line, expected] : valid) {
             const auto actual = Instruction::parseInstruction(line);
@@ -61,6 +65,12 @@ int main() {
                                        "EXIT text",
                                        "EXIT",
                                        "YIELD 1",
+                                       "REQUEST 0",
+                                       "REQUEST 1 2",
+                                       "RELEASE -1",
+                                       "SEND 0 42",
+                                       "SEND 2",
+                                       "RECV 1",
                                        "COMPUTE 2 extra",
                                        "ACCESS",
                                        "ACCESS -1",

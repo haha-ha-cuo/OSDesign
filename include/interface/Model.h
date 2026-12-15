@@ -57,6 +57,7 @@ struct ProcessInfo {
     int lastReadValue = 0;
     std::string path;
     std::string waitReason;
+    PCB::Wait wait = PCB::Wait::None;
     int priority = 0;
     // 每个元素表示一个 tick 是否占用 CPU，长度上限为 kCpuWindow。
     std::deque<bool> cpuWindow;
@@ -67,6 +68,7 @@ struct LogEntry {
     int tick = 0;
     std::string process;
     std::string message;
+    std::string action;
 };
 
 struct FileEntry {
@@ -101,6 +103,7 @@ struct DialogState {
 struct AppState {
     int activeTab = 0; // 0 活动监视器，1 文件资源管理器，2 终端
     bool running = true;
+    bool systemDemo = false;
     int tick = 0;
     SchedulePolicy policy = SchedulePolicy::Rr;
     int timeQuantum = 5;
@@ -126,7 +129,6 @@ struct AppState {
     // 仅供渲染的文件系统快照，由 RefreshFileState 更新。
     std::map<std::string, std::vector<FileEntry>> directories;
     std::unique_ptr<MemoryManager> memoryLab;
-    std::unique_ptr<ResourceManager> resources;
     std::string cwd = "/examples";
     int selectedLocation = 0;
     int selectedFile = 2;
@@ -138,6 +140,7 @@ struct AppState {
     static constexpr int diskBlockSize = FileSystem::BLOCK_SIZE;
 
     std::vector<TerminalLine> terminalLines;
+    int terminalScroll = 0; // 距最新输出的行数
     std::string terminalInput;
     std::string terminalPwd = "/home/student";
     std::vector<std::string> terminalHistory;
@@ -172,7 +175,8 @@ const ProcessInfo* SelectedProcess(const AppState& state);
 bool MatchesProcessFilter(const ProcessInfo& process, std::string_view filter);
 std::vector<const ProcessInfo*> VisibleProcesses(const AppState& state);
 int VisibleProcessPosition(const AppState& state);
-ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error);
+ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error,
+                        int memoryUnits = 1);
 void SyncKernelState(AppState& state);
 void RemoveProcess(AppState& state, int pid);
 void MoveProcessSelection(AppState& state, int delta);

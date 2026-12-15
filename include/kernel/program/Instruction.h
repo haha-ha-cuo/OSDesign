@@ -5,7 +5,22 @@
 
 class Instruction {
 public:
-    enum InstructionType { COMPUTE, IO, READ, Yield, Exit, ACCESS, WRITE, JUMP, P, V };
+    enum InstructionType {
+        COMPUTE,
+        IO,
+        READ,
+        Yield,
+        Exit,
+        ACCESS,
+        WRITE,
+        JUMP,
+        P,
+        V,
+        REQUEST,
+        RELEASE,
+        SEND,
+        RECV
+    };
 
     InstructionType type;
     int argument = 0;

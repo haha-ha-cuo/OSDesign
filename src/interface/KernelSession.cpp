@@ -27,12 +27,12 @@ KernelSession::KernelSession() {
     cpu_.empty.value = 2;
 }
 
-void KernelSession::Record(int pid, std::string message) {
-    events_.push_back({CLOCK::t, pid, std::move(message)});
+void KernelSession::Record(int pid, std::string message, std::string action) {
+    events_.push_back({CLOCK::t, pid, std::move(message), std::move(action)});
 }
 
 int KernelSession::Create(const std::string& name, const std::string& path,
-                          const std::string& source, std::string& error) {
+                          const std::string& source, std::string& error, int memoryUnits) {
     Scope scope(*this);
     Process program;
     std::istringstream input(source);
@@ -47,7 +47,7 @@ int KernelSession::Create(const std::string& name, const std::string& path,
             swapCandidates.push_back(candidate);
     }
     PCB* pcb = nullptr;
-    const auto result = core_.createProcess(pcb);
+    const auto result = core_.createProcess(pcb, memoryUnits);
     for (const auto* candidate : swapCandidates) {
         if (candidate->state == PCB::READY_SUSPENDED)
             Record(candidate->pid, "主存不足，自动换出：READY → READY_SUSPENDED");
@@ -65,8 +65,24 @@ int KernelSession::Create(const std::string& name, const std::string& path,
     pcb->process = &entry.process;
     pcb->name = name.empty() ? "process_" + std::to_string(pcb->pid) : name;
     core_.setProcessReady(pcb);
-    Record(pcb->pid, "CREATING → READY；已载入 " + path);
+    for (const auto& part : core_.dram.memoryPartitions()) {
+        if (part.pid != pcb->pid) continue;
+        Record(pcb->pid,
+               "分配主存 [" + std::to_string(part.start) + ", " +
+                   std::to_string(part.start + part.units - 1) + "]，进入就绪队列",
+               "创建进程");
+    }
     return pcb->pid;
+}
+
+bool KernelSession::SendMessage(int sender, int recipient, int value) {
+    Scope scope(*this);
+    return core_.sendMessage(sender, recipient, value);
+}
+
+void KernelSession::WakeGranted(std::span<const int> granted) {
+    Scope scope(*this);
+    core_.wakeGranted(granted);
 }
 
 void KernelSession::Dispatch() {
@@ -76,12 +92,18 @@ void KernelSession::Dispatch() {
     Record(cpu_.pcb->pid, "READY → RUNNING；已调度");
 }
 
+void KernelSession::ReleaseMemory(PCB* pcb, std::string action) {
+    const int units = memoryUsed(pcb->pid);
+    core_.releaseProcessMemory(*pcb);
+    Record(pcb->pid, units ? "释放主存 " + std::to_string(units) + " 单元" : "释放交换区",
+           std::move(action));
+}
+
 void KernelSession::Finish(PCB* pcb, bool error) {
     pcb->state = PCB::END;
     if (error) pcb->exitCode = -1;
     cpu_.releaseProcessSemaphores(pcb, error);
-    core_.releaseProcessMemory(*pcb);
-    Record(pcb->pid, error ? "执行错误 → END；已回收内存" : "EXIT → END；已回收内存");
+    ReleaseMemory(pcb, error ? "执行错误" : "EXIT " + std::to_string(pcb->exitCode));
     if (cpu_.pcb == pcb) {
         cpu_.pcb = nullptr;
         core_.sliceUsed = 0;
@@ -139,7 +161,33 @@ int KernelSession::Step(bool roundRobin, int quantum) {
                 const auto& queue = semaphores[instruction.argument]->PCBlist;
                 if (!queue.empty()) semaphoreWaiter = queue.front();
             }
-            result = cpu_.execute(instruction);
+            result = cpu_.execute(instruction, &core_);
+            const auto arg = std::to_string(instruction.argument);
+            if (instruction.type == Instruction::COMPUTE && pcb->instructionRemainingTicks == 0) {
+                Record(pcb->pid, "计算完成", "COMPUTE " + arg);
+            } else if (instruction.type == Instruction::REQUEST) {
+                std::string outcome;
+                if (result == CPU::ERROR) outcome = "拒绝，检查资源登记与最大需求";
+                else if (pcb->wait == PCB::Wait::Unsafe)
+                    outcome = "试分配不安全，阻塞等待";
+                else if (pcb->wait == PCB::Wait::Resource)
+                    outcome = "可用资源不足，阻塞等待";
+                else
+                    outcome = "获批，持有 " +
+                              std::to_string(core_.resources->table().at(pcb->pid).allocation[0]) +
+                              " 份";
+                Record(pcb->pid, std::move(outcome), "REQUEST " + arg);
+            } else if (instruction.type == Instruction::RELEASE) {
+                Record(pcb->pid, result == CPU::ERROR ? "释放失败" : "归还 " + arg + " 份资源",
+                       "RELEASE " + arg);
+            } else if (instruction.type == Instruction::SEND) {
+                Record(pcb->pid, result == CPU::ERROR ? "发送失败" : "消息已送达 P" + arg,
+                       "SEND " + arg + " " + std::to_string(instruction.value));
+            } else if (instruction.type == Instruction::RECV) {
+                if (result == CPU::BLOCKED) Record(pcb->pid, "邮箱为空，阻塞等待", "RECV");
+                else if (result == CPU::CONTINUE)
+                    Record(pcb->pid, "收到消息 " + std::to_string(pcb->lastReadValue), "RECV");
+            }
             if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY)
                 Record(semaphoreWaiter->pid, "V 唤醒 → READY");
             if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY_SUSPENDED)
@@ -149,7 +197,7 @@ int KernelSession::Step(bool roundRobin, int quantum) {
         if (result == CPU::ERROR || result == CPU::END) {
             Finish(pcb, result == CPU::ERROR);
         } else if (result == CPU::BLOCKED) {
-            Record(pcb->pid, "P → BLOCK；等待信号量");
+            if (pcb->wait == PCB::Wait::None) Record(pcb->pid, "P → BLOCK；等待信号量");
             cpu_.pcb = nullptr;
             core_.sliceUsed = 0;
         } else if (roundRobin && busyPid != 0) {
@@ -201,7 +249,7 @@ int KernelSession::AddThread(int pid, const std::string& name, const std::string
         return -1;
     }
     const int tid = it->second.threads->create(name, std::move(program.programs));
-    if (tid < 0) error = "线程创建失败：进程已结束、线程已满或含不支持的 I/O、P/V 指令";
+    if (tid < 0) error = "线程创建失败：进程已结束、线程已满或含不支持的 I/O、P/V、资源或邮箱指令";
     return tid;
 }
 
@@ -234,7 +282,7 @@ void KernelSession::Remove(int pid) {
     if (pcb->state != PCB::END) {
         pcb->state = PCB::END;
         cpu_.releaseProcessSemaphores(pcb, true);
-        core_.releaseProcessMemory(*pcb);
+        ReleaseMemory(pcb, "撤销进程");
     }
     if (cpu_.pcb == pcb) {
         cpu_.pcb = nullptr;

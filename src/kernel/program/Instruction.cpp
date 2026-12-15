@@ -30,11 +30,19 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         instruction.type = P;
     } else if (operation == "V") {
         instruction.type = V;
+    } else if (operation == "REQUEST") {
+        instruction.type = REQUEST;
+    } else if (operation == "RELEASE") {
+        instruction.type = RELEASE;
+    } else if (operation == "SEND") {
+        instruction.type = SEND;
+    } else if (operation == "RECV") {
+        instruction.type = RECV;
     } else {
         throw std::invalid_argument("未知指令：" + operation);
     }
 
-    if (instruction.type != Yield) {
+    if (instruction.type != Yield && instruction.type != RECV) {
         if (!(input >> instruction.argument)) {
             throw std::invalid_argument("指令需要一个整数参数：" + operation);
         }
@@ -51,12 +59,12 @@ Instruction Instruction::parseInstruction(const std::string& line) {
                 throw std::invalid_argument("PV操作参数不正确" + operation);
             }
         } else if (instruction.type != Exit && instruction.argument <= 0) {
-            throw std::invalid_argument("执行时间必须大于零：" + operation);
+            throw std::invalid_argument("参数必须大于零：" + operation);
         }
     }
 
-    if (instruction.type == WRITE && !(input >> instruction.value)) {
-        throw std::invalid_argument("WRITE 需要一个整数写入值");
+    if ((instruction.type == WRITE || instruction.type == SEND) && !(input >> instruction.value)) {
+        throw std::invalid_argument(operation + " 需要一个整数值");
     }
 
     std::string extra;

@@ -43,7 +43,7 @@ ResourceManager::ResourceManager(Quantities total, Policy policy)
     }
     for (int amount : total_) {
         if (amount <= 0) {
-            throw std::invalid_argument("资源总量必须为正");
+            throw std::invalid_argument("资源数量必须为正");
         }
     }
 }
@@ -58,7 +58,9 @@ bool ResourceManager::registerProcess(int pid, Quantities maximum) {
     return processes_.try_emplace(pid, std::move(process)).second;
 }
 
-ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const int> amounts) {
+ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const int> amounts,
+                                                        SafetyTrace* trace) {
+    if (trace) trace->clear();
     const auto entry = processes_.find(pid);
     if (entry == processes_.end() || !validAmounts(amounts) || !hasUnits(amounts) ||
         !entry->second.pending.empty()) {
@@ -83,7 +85,7 @@ ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const
             }
         }
     }
-    if (!canGrant(pid, amounts)) {
+    if (!canGrant(pid, amounts, trace)) {
         Quantities pending(amounts.begin(), amounts.end());
         waiting_.push_back(pid);
         process.pending = std::move(pending);
@@ -189,13 +191,13 @@ bool ResourceManager::validAmounts(std::span<const int> amounts) const {
     return true;
 }
 
-bool ResourceManager::canGrant(int pid, std::span<const int> amounts) const {
+bool ResourceManager::canGrant(int pid, std::span<const int> amounts, SafetyTrace* trace) const {
     if (!hasAvailable(amounts)) {
         return false;
     }
     // 死锁避免：银行家算法先试分配，能找到安全序列才批准。
     if (policy_ == Policy::Banker) {
-        return safeAfter(pid, amounts).has_value();
+        return safeAfter(pid, amounts, trace).has_value();
     }
     return true;
 }
@@ -226,8 +228,8 @@ std::vector<int> ResourceManager::retryWaiters() {
     return granted;
 }
 
-std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
-                                                           std::span<const int> trial) const {
+std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid, std::span<const int> trial,
+                                                           SafetyTrace* trace) const {
     // 试分配只改副本，只有找到安全序列后才提交本次申请。
     Quantities work = available_;
     auto remaining = processes_;
@@ -244,11 +246,13 @@ std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
         const auto before = remaining.size();
         for (auto next = remaining.begin(); next != remaining.end();) {
             const auto& [pid, process] = *next;
-            if (!fits(process.need(), work)) {
+            const auto need = process.need();
+            if (!fits(need, work)) {
                 ++next;
                 continue;
             }
             // 假设该进程顺利结束，归还它已占用的资源。
+            if (trace) trace->push_back({pid, work, need, process.allocation, true});
             for (std::size_t i = 0; i < work.size(); ++i) {
                 work[i] += process.allocation[i];
             }
@@ -257,6 +261,10 @@ std::optional<std::vector<int>> ResourceManager::safeAfter(int trialPid,
         }
         // 一轮下来没有任何进程能结束，就找不到完整的安全序列。
         if (remaining.size() == before) {
+            if (trace) {
+                for (const auto& [pid, process] : remaining)
+                    trace->push_back({pid, work, process.need(), process.allocation, false});
+            }
             return std::nullopt;
         }
     }

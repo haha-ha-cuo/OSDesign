@@ -253,6 +253,55 @@ void TestSummaryLayout() {
     }
 }
 
+void TestDemoDisplay() {
+    auto state = interface::MakeDemoState();
+    interface::TerminalView terminal;
+    interface::ExecuteTerminalCommand(state, "resource demo");
+    terminal.OnEvent(state, ftxui::Event::PageUp);
+    const auto banker = RenderElement(terminal.Render(state), 64, 20);
+    RequireContains(banker, "银行家算法", "银行家演示开头");
+    RequireContains(banker, "Work+Alloc", "银行家检查表");
+    RequireContains(banker, "Finish", "银行家检查表末列");
+    RequireContains(banker, "Available=2", "首次申请后的可用量");
+    terminal.OnEvent(state, ftxui::Event::PageDown);
+    RequireContains(RenderElement(terminal.Render(state), 64, 20), "自动批准 P1", "银行家演示结尾");
+    interface::ExecuteTerminalCommand(state, "memlab demo");
+    const auto fifo = RenderElement(terminal.Render(state), 64, 16);
+    RequireContains(fifo, "淘汰页号", "小窗口 FIFO 表格");
+    RequireContains(fifo, "重新读出 42", "小窗口 FIFO 结果");
+    RequireContains(fifo, "console@os ~ %", "小窗口终端输入");
+
+    interface::AppComponent app;
+    app.OnEvent(AltDigit('3'));
+    SendText(app, "demo system");
+    app.OnEvent(ftxui::Event::Return);
+    const auto start = RenderElement(app.OnRender(), 80, 24);
+    RequireContains(start, "分配主存 [0, 3]", "进程创建");
+    Require(start.find("REQUEST") == std::string::npos, "未执行指令时不应提前显示申请结果");
+    ftxui::animation::Params advance(ftxui::animation::Duration(2.5F));
+    app.OnAnimation(advance);
+    interface::ActivityMonitorView monitor;
+    RequireContains(RenderElement(monitor.Render(app.state()), 100, 40), "银行家：试分配不安全",
+                    "活动监视器等待原因");
+    const auto waiting = RenderElement(app.OnRender(), 80, 24);
+    RequireContains(waiting, "试分配不安全", "自动运行到资源等待");
+    Require(waiting.find("SEND") == std::string::npos, "资源等待时不应提前显示发信");
+    ftxui::animation::Params finish(ftxui::animation::Duration(10.0F));
+    app.OnAnimation(finish);
+    Require(!app.state().running && app.state().tick == 10, "运行结束应自动停止时钟");
+    const auto log = RenderElement(app.OnRender(), 80, 24);
+    RequireContains(log, "指令或事件", "运行表头");
+    RequireContains(log, "分配主存 [0, 3]", "联动日志开头");
+    RequireContains(log, "收到消息 42", "联动日志唤醒");
+    RequireContains(log, "释放主存 4 单元", "联动日志结尾");
+    RequireContains(log, "空闲主存 16 单元", "资源回收结果");
+    Require(log.find("RELEASE 2") < log.find("资源申请获批") &&
+                log.find("RECV") < log.find("邮箱为空") &&
+                log.find("SEND 1 42") < log.find("收到消息 42") &&
+                log.find("COMPUTE 1") < log.find("EXIT 0"),
+            "运行过程应按指令、处理结果和唤醒的实际顺序显示");
+}
+
 void TestTabClicks() {
     interface::AppComponent app;
     RenderElement(app.OnRender());
@@ -587,6 +636,7 @@ void TestCpuChart() {
 
 int main() {
     try {
+        TestDemoDisplay();
         TestTabClicks();
         TestMonitorClicks();
         TestAutomaticSuspendDisplay();
@@ -616,7 +666,7 @@ int main() {
         interface::FileExplorerView explorer;
         const auto explorerText = RenderElement(explorer.Render(state));
         for (const std::string label :
-             {"位置", "模拟磁盘", "examples / 5 个项目", "producer.txt", "预览 / producer.txt",
+             {"位置", "模拟磁盘", "examples / 7 个项目", "producer.txt", "预览 / producer.txt",
               "/examples/producer.txt", "[ 新建文件 ]", "64 KiB"}) {
             RequireContains(explorerText, label, "文件资源管理器");
         }

@@ -1,7 +1,7 @@
 #include "interface/ModuleCommands.h"
 #include "interface/TerminalView.h"
+#include "scenarios/ModuleDemo.h"
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <sstream>
 #include <stdexcept>
@@ -226,7 +226,8 @@ void IpcCommand(AppState& state, Arguments& args) {
         const int target = args.number();
         const int value = args.number();
         args.end();
-        Result(state, ipc.send(pid, target, value));
+        Result(state, state.kernel->SendMessage(pid, target, value));
+        SyncKernelState(state);
     } else if (op == "recv") {
         args.end();
         const auto result = ipc.receive(pid);
@@ -296,18 +297,6 @@ void PipeCommand(AppState& state, Arguments& args) {
         throw std::invalid_argument("未知 pipe 操作");
 }
 
-void PrintResourceTable(AppState& state, const ResourceManager& resources) {
-    AppendTerminal(state,
-                   "可用=" + Numbers(resources.available()) + "    尚需 = 最大需求 - 已分配");
-    for (const auto& [pid, process] : resources.table()) {
-        AppendTerminal(state, "P" + std::to_string(pid) + "  最大需求=" + Numbers(process.maximum) +
-                                  "  已分配=" + Numbers(process.allocation) + "  尚需=" +
-                                  Numbers(process.need()) + "  等待=" + Numbers(process.pending));
-    }
-    const auto order = resources.safeSequence();
-    AppendTerminal(state, order ? "当前安全序列=" + Numbers(*order) : "无安全序列");
-}
-
 void RequestResources(AppState& state, ResourceManager& resources, int pid,
                       std::span<const int> amounts) {
     const auto request = "P" + std::to_string(pid) + " 申请 " + Numbers(amounts) + "：";
@@ -315,28 +304,14 @@ void RequestResources(AppState& state, ResourceManager& resources, int pid,
     using enum ResourceManager::RequestResult;
     if (result == Waiting) {
         const auto reason = resources.hasAvailable(amounts) ? "试分配后无安全序列" : "可用资源不足";
-        AppendTerminal(state, request + "Waiting（" + reason + "，已排队，PCB 状态不变）");
+        AppendTerminal(state, request + "Waiting（" + reason + "，已排队）");
     } else {
         AppendTerminal(state, request + (result == Granted ? "Granted" : "Rejected"));
     }
 }
 
-void RunBankerDemo(AppState& state) {
-    ResourceManager bank({3}, ResourceManager::Policy::Banker);
-    bank.registerProcess(1, {3});
-    bank.registerProcess(2, {2});
-    const std::array one{1};
-    bank.request(1, one);
-    bank.request(2, one);
-
-    AppendTerminal(state, "银行家算法（独立演示）：共 3 份，P1、P2 各持有 1 份。");
-    RequestResources(state, bank, 1, one);
-    AppendTerminal(state, "若把最后 1 份给 P1，两个进程都还差 1 份。实际分配如下：");
-    PrintResourceTable(state, bank);
-    RequestResources(state, bank, 2, one);
-    const auto granted = bank.removeProcess(2);
-    AppendTerminal(state, "P2 完成并归还资源，自动批准的 PID=" + Numbers(*granted));
-    PrintResourceTable(state, bank);
+bool WaitingForResource(const ProcessInfo& process) {
+    return process.wait == PCB::Wait::Resource || process.wait == PCB::Wait::Unsafe;
 }
 
 void ResourceCommand(AppState& state, Arguments& args) {
@@ -353,12 +328,15 @@ void ResourceCommand(AppState& state, Arguments& args) {
         const auto policy = name == "ordered"  ? ResourceManager::Policy::Ordered
                             : name == "banker" ? ResourceManager::Policy::Banker
                                                : ResourceManager::Policy::Detection;
-        state.resources = std::make_unique<ResourceManager>(args.numbers(), policy);
+        if (std::ranges::any_of(state.processes, WaitingForResource))
+            throw std::invalid_argument("有进程正在等待资源，不能重置资源表");
+        state.kernel->resources() = ResourceManager(args.numbers(), policy);
         Result(state, true);
         return;
     }
-    if (!state.resources) throw std::invalid_argument("请先 resource init <策略> <各资源总量...>");
-    auto& resources = *state.resources;
+    if (!state.kernel->resources())
+        throw std::invalid_argument("请先 resource init <策略> <各资源总量...>");
+    auto& resources = *state.kernel->resources();
     if (op == "table" || op == "available" || op == "safe" || op == "deadlock" || op == "recover") {
         args.end();
         if (op == "table") PrintResourceTable(state, resources);
@@ -371,6 +349,7 @@ void ResourceCommand(AppState& state, Arguments& args) {
         if (op == "recover") {
             const auto result = resources.recoverOne();
             if (result) {
+                state.kernel->WakeGranted(result->granted);
                 RemoveProcess(state, result->victim);
                 AppendTerminal(state, "已终止 victim=" + std::to_string(result->victim) +
                                           " granted=" + Numbers(result->granted));
@@ -385,55 +364,21 @@ void ResourceCommand(AppState& state, Arguments& args) {
     if (op == "register") Result(state, resources.registerProcess(pid, amounts));
     else if (op == "request")
         RequestResources(state, resources, pid, amounts);
-    else if (op == "release") {
-        const auto granted = resources.release(pid, amounts);
-        if (granted) AppendTerminal(state, "granted=" + Numbers(*granted));
-        else
-            Result(state, false);
-    } else if (op == "remove") {
-        if (!amounts.empty()) throw std::invalid_argument("resource remove 只接受 PID");
-        const auto granted = resources.removeProcess(pid);
-        if (granted) AppendTerminal(state, "granted=" + Numbers(*granted));
-        else
+    else if (op == "release" || op == "remove") {
+        if (op == "remove" && !amounts.empty())
+            throw std::invalid_argument("resource remove 只接受 PID");
+        if (op == "remove" && WaitingForResource(*FindProcess(state, pid)))
+            throw std::invalid_argument("进程正在等待资源，不能注销其请求");
+        const auto granted =
+            op == "release" ? resources.release(pid, amounts) : resources.removeProcess(pid);
+        if (granted) {
+            state.kernel->WakeGranted(*granted);
+            SyncKernelState(state);
+            AppendTerminal(state, "granted=" + Numbers(*granted));
+        } else
             Result(state, false);
     } else
         throw std::invalid_argument("未知 resource 操作");
-}
-
-void PrintMemoryStats(AppState& state, const MemoryManager& memory) {
-    const auto stats = memory.stats();
-    AppendTerminal(state, "缺页=" + std::to_string(stats.faults) +
-                              "  置换=" + std::to_string(stats.evictions) +
-                              "  写回=" + std::to_string(stats.writeBacks));
-}
-
-void RunFifoDemo(AppState& state) {
-    // 每页一个单元，逻辑地址就是页号，物理地址就是页帧号。
-    MemoryManager memory({2, MemoryManager::Layout::DemandPaged});
-    memory.allocate(1, 3);
-    AppendTerminal(state, "FIFO（独立演示）：3 页共用 2 个页帧，命中不改变调入顺序。");
-    const std::array pages{0, 1, 0, 2, 0};
-    for (std::size_t step = 0; step < pages.size(); ++step) {
-        const int page = pages[step];
-        const bool fault = memory.inspect(1, page).status == MemoryManager::AccessStatus::PageFault;
-        if (fault) memory.handleFault(1, page);
-
-        std::string action;
-        if (step == 0) {
-            memory.write(1, page, 42);
-            action = "写入 42";
-        } else {
-            action = "读出 " + std::to_string(*memory.read(1, page));
-        }
-        std::array<std::string, 2> frames{"-", "-"};
-        for (int p = 0; p < 3; ++p) {
-            const auto frame = memory.translate(1, p);
-            if (frame) frames[*frame] = std::to_string(p);
-        }
-        AppendTerminal(state, "页 " + std::to_string(page) + (fault ? "  缺页" : "  命中") +
-                                  "  页帧=[" + frames[0] + ", " + frames[1] + "]  " + action);
-    }
-    PrintMemoryStats(state, memory);
 }
 
 void MemoryCommand(AppState& state, Arguments& args, bool lab) {
@@ -472,10 +417,7 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
     if (op == "partitions") {
         args.end();
         const auto partitions = lab ? state.memoryLab->partitions() : dram.memoryPartitions();
-        for (const auto& part : partitions)
-            AppendTerminal(state, "start=" + std::to_string(part.start) +
-                                      " units=" + std::to_string(part.units) +
-                                      " PID=" + std::to_string(part.pid));
+        PrintPartitions(state, partitions, lab);
         return;
     }
     const int pid = args.number();
@@ -530,10 +472,20 @@ bool ExecuteModuleCommand(AppState& state, std::string_view command) {
     Arguments args(command);
     const auto module = args.word();
     if (module != "fs" && module != "thread" && module != "ipc" && module != "pipe" &&
-        module != "resource" && module != "mem" && module != "memlab" && module != "disk")
+        module != "resource" && module != "mem" && module != "memlab" && module != "disk" &&
+        module != "demo")
         return false;
     try {
-        if (module == "fs") FileCommand(state, args);
+        if (module == "demo") {
+            const auto op = args.word();
+            args.end();
+            if (op == "system") StartSystemDemo(state);
+            else if (op == "log")
+                PrintSystemLog(state);
+            else
+                throw std::invalid_argument("demo system 重置进程并自动运行；demo log 回看过程");
+        } else if (module == "fs")
+            FileCommand(state, args);
         else if (module == "thread")
             ThreadCommand(state, args);
         else if (module == "ipc")
@@ -568,7 +520,8 @@ bool ExecuteModuleCommand(AppState& state, std::string_view command) {
 void PrintModuleHelp(AppState& state, std::string_view module) {
     if (module.empty()) {
         for (const auto* line :
-             {"help fs       文件、目录、权限、记录、磁盘统计和缓存",
+             {"demo system   重置进程并自动运行；demo log 回看过程",
+              "help fs       文件、目录、权限、记录、磁盘统计和缓存",
               "help thread   用户线程的创建、列表、让出和撤销", "help ipc      具名共享区与邮箱",
               "help pipe     管道读写和端点管理",
               "help resource 资源与死锁；resource demo 演示银行家算法",
@@ -579,19 +532,21 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
         return;
     }
     if (module != "fs" && module != "thread" && module != "ipc" && module != "pipe" &&
-        module != "resource" && module != "mem" && module != "memlab" && module != "disk") {
+        module != "resource" && module != "mem" && module != "memlab" && module != "disk" &&
+        module != "demo") {
         AppendTerminal(state, "未知帮助主题", true);
         return;
     }
     for (const auto* line :
-         {"fs df",
+         {"demo system 重置进程，自动演示资源申请、消息收发和主存回收",
+          "demo log 查看运行过程；resource table 查看资源；mem partitions 查看主存",
+          "fs df",
           "fs mkdir|rmdir|rm|cat|stat|truncate <路径>；fs create <路径>",
           "fs write <路径> <偏移> <文本>；当前内核不支持缓存统计、缓存同步和定长记录读写",
           "fs link <源路径> <新路径>；fs chmod <路径> <所有者权限0-7> <其他权限0-7>",
           "fs access <PID> <路径> <r|w|rw>；文件操作默认使用内核系统控制台 PID 0",
           "thread start <程序>；thread add <PID> <程序>；thread list|yield <PID>；thread kill "
           "<PID> <TID>",
-          "线程随 tick 和自动运行推进；现有线程调度器不支持 I/O、P/V 指令",
           "ipc send <发送PID> <接收PID> <值>；ipc recv <PID>",
           "ipc create <PID> <名称> <大小>；ipc attach|detach <PID> <名称>",
           "ipc read <PID> <名称> <偏移>；ipc write <PID> <名称> <偏移> <值>",
@@ -602,7 +557,6 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "<最大需求...>",
           "resource request|release <PID> <数量...>；resource remove <PID>",
           "resource available|safe|deadlock|recover（recover 会终止内核选出的受害进程）",
-          "IPC WouldBlock、资源 Waiting 尚无 CPU 指令/PCB 阻塞接入，终端只返回模块结果",
           "mem partitions；mem read <PID> <偏移>；mem write <PID> <偏移> <值>（真实进程主存）",
           "memlab demo 演示 FIFO；memlab stats 查看缺页、置换和写回次数",
           "memlab init <first|best> <容量> <交换容量>；仅动态分区支持 out|in <ID>",
@@ -613,9 +567,9 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
         if (std::string_view(line).starts_with(std::string(module) + " "))
             AppendTerminal(state, line);
     if (module == "thread")
-        AppendTerminal(state, "线程随 tick 和自动运行推进；现有线程调度器不支持 I/O、P/V 指令");
+        AppendTerminal(state, "线程随 tick 和自动运行推进；不支持 I/O、P/V、资源和邮箱指令");
     if (module == "ipc" || module == "pipe" || module == "resource")
         AppendTerminal(state,
-                       "WouldBlock / Waiting 只表示模块返回结果；尚未接入 CPU 指令和 PCB 阻塞调度");
+                       "终端手动请求不阻塞 PCB；程序中的 REQUEST 和 RECV 可阻塞并自动唤醒。");
 }
 } // namespace interface
