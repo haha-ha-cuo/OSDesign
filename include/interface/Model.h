@@ -142,7 +142,7 @@ struct AppState {
     std::vector<TerminalLine> terminalLines;
     int terminalScroll = 0; // 距最新输出的行数
     std::string terminalInput;
-    std::string terminalPwd = "/home/student";
+    std::string terminalPwd = "/";
     std::vector<std::string> terminalHistory;
     int terminalHistoryIndex = -1;
     std::string terminalDraft;

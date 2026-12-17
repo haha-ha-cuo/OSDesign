@@ -83,6 +83,88 @@ void ClickLabel(interface::AppComponent& app, const std::string& label, int occu
     }
 }
 
+void TestTerminalCompletion() {
+    using ftxui::Event;
+    interface::AppComponent app;
+    app.OnEvent(AltDigit('3'));
+    auto& state = app.state();
+    const auto complete = [&](std::string input, std::string expected) {
+        state.terminalInput = input;
+        Require(app.OnEvent(Event::Tab), "Tab 未处理");
+        Require(state.terminalInput == expected, input + " 补全结果为 " + state.terminalInput);
+    };
+
+    Require(state.terminalPwd == "/", "控制台启动目录应为根目录");
+    complete("", "");
+    Require(!state.terminalLines.empty(), "根目录按 Tab 未列出子目录");
+    for (const auto* name : {"examples/", "home/", "logs/"})
+        RequireContains(state.terminalLines.back().text, name, "启动目录补全");
+    complete("cd ex", "cd examples/");
+    complete("ru", "run ");
+    complete("cd ..", "cd ../");
+    complete("cd ~", "cd ~/");
+    app.OnEvent(Event::Return);
+    Require(state.terminalPwd == "/home/student", "cd ~ 未回到主目录");
+    complete("", "");
+    RequireContains(state.terminalLines.back().text, "没有子目录", "主目录");
+    const auto home = RenderElement(app.OnRender());
+    const auto message = home.find("当前目录没有子目录");
+    Require(message != std::string::npos && home.find("console@os ~ %") < message &&
+                home.find("console@os ~ %", message) != std::string::npos,
+            "空目录提示应位于两行提示符之间");
+    complete("cd missing", "cd missing");
+    const auto missing = RenderElement(app.OnRender());
+    const auto result = missing.find("没有可补全的路径");
+    Require(result != std::string::npos && missing.find("console@os ~ % cd missing") < result &&
+                missing.find("console@os ~ % cd missing", result) != std::string::npos,
+            "没有匹配路径时应在提示下方保留输入");
+    complete("ls ../../ex", "ls ../../examples/");
+    complete("cd /examples/p", "cd /examples/p");
+    complete("run /examples/R", "run /examples/R");
+    complete("run /examples/pro", "run /examples/producer.txt");
+    complete("run /no/such", "run /no/such");
+    complete("echo /ex", "echo /ex");
+    complete("cd /", "cd /");
+    RequireContains(state.terminalLines.back().text, "examples/", "根目录");
+    app.OnEvent(Event::Return);
+    complete("", "");
+    RequireContains(state.terminalLines.back().text, "home/", "空行 Tab");
+    complete("cd ex", "cd examples/");
+    app.OnEvent(Event::Return);
+    Require(state.terminalPwd == "/examples", "补全后未进入目录");
+    complete("run f", "run fcfs_");
+    Require(state.terminalLines[state.terminalLines.size() - 2].text ==
+                "console@os examples % run f",
+            "候选列表上方应回显补全前的命令");
+    RequireContains(state.terminalLines.back().text, "fcfs_cpu.txt", "多个程序");
+    RequireContains(state.terminalLines.back().text, "fcfs_io.txt", "多个程序");
+    complete("run ", "run ");
+    Require(state.terminalLines.back().text.find("README.txt") == std::string::npos,
+            "普通文本不应出现在程序候选中");
+    complete("run pro", "run producer.txt");
+    app.OnEvent(Event::ArrowUp);
+    Require(state.terminalInput == "cd examples/", "Tab 不应写入历史");
+    app.OnEvent(Event::ArrowDown);
+    Require(state.terminalInput == "run producer.txt", "未恢复草稿");
+    const auto count = state.processes.size();
+    app.OnEvent(Event::Return);
+    Require(state.processes.size() == count + 1, "补全后未创建进程");
+
+    std::string error;
+    for (const auto* name : {"实验甲", "实验申", "my dir"})
+        Require(interface::CreateFile(state, "/home/student", name, true, error), error);
+    complete("cd ~/实", "cd ~/实验");
+    complete("cd ~/实验甲", "cd ~/实验甲/");
+    complete("  cd   ~/my", "  cd   ~/my dir/");
+    app.OnEvent(Event::Return);
+    Require(state.terminalPwd == "/home/student/my dir", "含空格的目录名被截断");
+    SendText(app, "pwd");
+    app.OnEvent(Event::Return);
+    Require(state.terminalLines[state.terminalLines.size() - 2].text == "console@os my dir % pwd",
+            "提示符应只显示最后一级目录名");
+    Require(state.terminalLines.back().text == "/home/student/my dir", "pwd 应显示完整路径");
+}
+
 void TestMonitorClicks() {
     interface::AppComponent app;
     app.state().running = false;
@@ -269,7 +351,7 @@ void TestDemoDisplay() {
     const auto fifo = RenderElement(terminal.Render(state), 64, 16);
     RequireContains(fifo, "淘汰页号", "小窗口 FIFO 表格");
     RequireContains(fifo, "重新读出 42", "小窗口 FIFO 结果");
-    RequireContains(fifo, "console@os ~ %", "小窗口终端输入");
+    RequireContains(fifo, "console@os / %", "小窗口终端输入");
 
     interface::AppComponent app;
     app.OnEvent(AltDigit('3'));
@@ -638,6 +720,7 @@ int main() {
     try {
         TestDemoDisplay();
         TestTabClicks();
+        TestTerminalCompletion();
         TestMonitorClicks();
         TestAutomaticSuspendDisplay();
         TestExplorerClicks();
@@ -673,7 +756,7 @@ int main() {
 
         interface::TerminalView terminal;
         const auto terminalText = RenderElement(terminal.Render(state));
-        RequireContains(terminalText, "console@os ~ %", "终端");
+        RequireContains(terminalText, "console@os / %", "终端");
 
         interface::AppComponent app;
         Require(app.OnEvent(AltDigit('2')), "Alt+2 未处理");

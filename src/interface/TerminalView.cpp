@@ -65,6 +65,82 @@ std::string RestAfterFirstWord(std::string_view line) {
     return std::string(line.substr(index));
 }
 
+void PrintCandidates(AppState& state, std::vector<std::string>& matches,
+                     std::string_view emptyMessage = "没有可补全的路径") {
+    // 回显补全前的输入，保留可编辑行，不写入命令历史。
+    AppendTerminal(state, TerminalPrompt(state) + state.terminalInput);
+    if (matches.empty()) {
+        AppendTerminal(state, std::string(emptyMessage));
+        return;
+    }
+    std::sort(matches.begin(), matches.end());
+    std::string row;
+    for (const auto& name : matches) {
+        if (row.size() + name.size() + 2 > 64) {
+            AppendTerminal(state, row);
+            row.clear();
+        }
+        if (!row.empty()) row += "  ";
+        row += name;
+    }
+    AppendTerminal(state, row);
+}
+
+void CompleteTerminalInput(AppState& state) {
+    auto& input = state.terminalInput;
+    const auto start = input.find_first_not_of(" \t");
+    if (start == std::string::npos) {
+        std::vector<std::string> directories;
+        for (const auto& entry : DirectoryEntries(state, state.terminalPwd)) {
+            if (entry.directory) directories.push_back(entry.name + "/");
+        }
+        PrintCandidates(state, directories, "当前目录没有子目录");
+        return;
+    }
+
+    const auto space = input.find_first_of(" \t", start);
+    const auto command = input.substr(start, space - start);
+    std::vector<std::string> matches;
+    if (space == std::string::npos) {
+        for (std::string_view name : kCommands) {
+            if (name.starts_with(command)) matches.emplace_back(name);
+        }
+        if (matches.size() == 1) input.replace(start, command.size(), matches.front() + " ");
+        else if (!matches.empty())
+            PrintCandidates(state, matches);
+        return;
+    }
+
+    if (command != "cd" && command != "ls" && command != "run") return;
+    const auto path = RestAfterFirstWord(std::string_view(input).substr(start));
+    if (path == "." || path == ".." || path == "~") {
+        input += '/';
+        return;
+    }
+
+    // 只解析父目录，保留用户输入的相对路径和 ~/ 前缀。
+    const auto slash = path.rfind('/');
+    const auto offset = slash == std::string::npos ? 0 : slash + 1;
+    const auto directory = NormalizePath(state.terminalPwd, path.substr(0, offset));
+    const auto prefix = path.substr(offset);
+    for (const auto& entry : DirectoryEntries(state, directory)) {
+        if (!entry.name.starts_with(prefix)) continue;
+        if (entry.directory) matches.push_back(entry.name + "/");
+        else if (command == "run" && entry.kind == "程序")
+            matches.push_back(entry.name);
+    }
+    if (matches.size() != 1) PrintCandidates(state, matches);
+    if (matches.empty()) return;
+
+    // 按完整字符缩短公共前缀，避免截断中文的 UTF-8 编码。
+    auto common = matches.front();
+    for (const auto& name : matches) {
+        while (!name.starts_with(common))
+            common = RemoveLastGlyph(std::move(common));
+    }
+    input += common.substr(prefix.size());
+}
+
 std::string ProgramName(const std::string& fileName) {
     const std::size_t dot = fileName.rfind('.');
     if (dot == std::string::npos || dot == 0) return fileName;
@@ -114,6 +190,7 @@ void PrintHelp(AppState& state) {
     AppendTerminal(state, "  tick [n]          推进 n 个 tick");
     AppendTerminal(state, "  status            显示系统状态");
     AppendTerminal(state, "  clear             清空终端");
+    AppendTerminal(state, "  Tab               列出子目录，补全命令或 cd、ls、run 的路径");
     AppendTerminal(state, "示例：run /examples/producer.txt、inspect 2");
     PrintModuleHelp(state);
 }
@@ -198,7 +275,8 @@ void PrintStatus(AppState& state) {
 
 std::string TerminalPrompt(const AppState& state) {
     const std::string& pwd = state.terminalPwd;
-    return "console@os " + (pwd == "/home/student" ? std::string("~") : pwd) + " % ";
+    const std::string name = pwd == "/home/student" ? "~" : BaseName(pwd);
+    return "console@os " + name + " % ";
 }
 
 void AppendTerminal(AppState& state, std::string textValue, bool error) {
@@ -263,11 +341,11 @@ void ExecuteTerminalCommand(AppState& state, std::string_view command) {
             }
         }
     } else if (name == "run") {
-        RunProgram(state, argument);
+        RunProgram(state, RestAfterFirstWord(line));
     } else if (name == "ls") {
-        ListDirectory(state, argument);
+        ListDirectory(state, RestAfterFirstWord(line));
     } else if (name == "cd") {
-        ChangeDirectory(state, argument);
+        ChangeDirectory(state, RestAfterFirstWord(line));
     } else if (name == "pwd") {
         AppendTerminal(state, state.terminalPwd);
     } else if (name == "tick") {
@@ -376,22 +454,7 @@ bool TerminalView::OnEvent(AppState& state, const Event& event) {
         return true;
     }
     if (event == Event::Tab) {
-        if (state.terminalInput.find(' ') != std::string::npos) return true;
-        std::vector<std::string> matches;
-        for (const char* command : kCommands) {
-            if (std::string(command).rfind(state.terminalInput, 0) == 0)
-                matches.emplace_back(command);
-        }
-        if (matches.size() == 1) {
-            state.terminalInput = matches.front() + " ";
-        } else if (matches.size() > 1) {
-            std::string joined;
-            for (const std::string& match : matches) {
-                if (!joined.empty()) joined += "  ";
-                joined += match;
-            }
-            AppendTerminal(state, joined);
-        }
+        CompleteTerminalInput(state);
         return true;
     }
     if (event == Event::CtrlL) {

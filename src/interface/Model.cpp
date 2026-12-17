@@ -108,7 +108,6 @@ AppState MakeDemoState() {
     for (std::size_t index = 0; index < entries.size(); ++index)
         if (entries[index].name == "producer.txt") state.selectedFile = static_cast<int>(index) + 1;
     state.explorerPane = 1;
-    state.terminalPwd = "/home/student";
     SyncLocationSelection(state);
     return state;
 }
