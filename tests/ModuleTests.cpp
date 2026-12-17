@@ -14,7 +14,9 @@ void require(bool condition, const char* message) {
 }
 
 void testPartitionPlacement() {
-    MemoryManager memory({.units = 64, .placement = MemoryManager::Placement::FirstFit});
+    MemoryManager memory({.units = 64,
+                          .layout = MemoryManager::Layout::Partitioned,
+                          .placement = MemoryManager::Placement::FirstFit});
     require(memory.allocate(1, 12) && memory.allocate(2, 10) && memory.allocate(3, 8) &&
                 memory.allocate(4, 6) && memory.allocate(5, 10) && memory.release(2) &&
                 memory.release(4) && memory.allocate(6, 6),
@@ -70,7 +72,7 @@ void testDemandPaging() {
 }
 
 void testSharedFrames() {
-    MemoryManager memory({2, MemoryManager::Layout::DemandPaged});
+    MemoryManager memory({2});
     require(memory.allocate(1, 1) && memory.allocate(2, 3) && memory.handleFault(1, 0) &&
                 memory.handleFault(2, 0) && memory.write(2, 0, 57),
             "两个进程应能分别占用一个页帧");
@@ -83,7 +85,8 @@ void testSharedFrames() {
 }
 
 void testSwap() {
-    MemoryManager memory({.units = 12, .swapUnits = 6});
+    MemoryManager memory(
+        {.units = 12, .layout = MemoryManager::Layout::Partitioned, .swapUnits = 6});
     require(memory.allocate(1, 4) && memory.allocate(2, 4) && memory.write(1, 3, 57) &&
                 memory.swapOut(1) && !memory.read(1, 3) && !memory.swapOut(2) &&
                 memory.allocate(3, 4) && memory.read(3, 3) == 0 && memory.allocate(4, 4),

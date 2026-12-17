@@ -23,7 +23,8 @@ public:
         std::string message;
         std::string action;
     };
-    explicit KernelSession(bool singleCpu = false);
+    explicit KernelSession(bool singleCpu = false,
+                           MemoryManager::Layout layout = MemoryManager::Layout::DemandPaged);
     KernelSession(const KernelSession&) = delete;
     KernelSession& operator=(const KernelSession&) = delete;
     int Create(const std::string& name, const std::string& path, const std::string& source,

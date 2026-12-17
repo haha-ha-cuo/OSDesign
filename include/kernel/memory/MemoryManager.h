@@ -15,7 +15,7 @@ public:
 
     struct Config {
         int units;
-        Layout layout = Layout::Partitioned;
+        Layout layout = Layout::DemandPaged;
         Placement placement = Placement::FirstFit;
         int pageSize = 1;
         int swapUnits = 0;
@@ -40,6 +40,7 @@ public:
 
     // 每个模拟单元存放一个 int。分页容量必须是页大小的整数倍，swapUnits 仅用于整进程交换。
     explicit MemoryManager(Config config);
+    Layout layout() const { return config_.layout; }
 
     // 动态分区按首次适应分配连续空间，常规分页分配全部页帧，请求分页只建立页表。
     bool allocate(int pid, int units);

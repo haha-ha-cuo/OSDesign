@@ -128,6 +128,9 @@ void TestIpcAndResources() {
     Command(state, "pipe read 1 2");
     LastContains(state, "EndOfFile");
 
+    Command(state, "mem write 1 0 11");
+    Command(state, "mem write 2 0 22");
+    Require(state.memoryUsedUnits == 2, "恢复前两个进程应各驻留一页");
     Command(state, "resource init detection 1 1");
     Command(state, "resource register 1 1 1");
     Command(state, "resource register 2 1 1");
@@ -210,14 +213,97 @@ void TestModuleDemos() {
     LastContains(state, "缺页率 80.00%；第 0 页写入 42，重新读出 42");
 }
 
+void TestPersonalDemos() {
+    auto state = TwoProcesses();
+    Command(state, "mem write 1 0 88");
+    Command(state, "memlab init first 8 4");
+    Command(state, "memlab alloc 1 4");
+    Command(state, "ipc send 1 2 73");
+    Command(state, "resource init banker 5");
+    const auto check = [&](std::string name, std::initializer_list<std::string_view> results) {
+        state.terminalLines.clear();
+        Command(state, "demo " + name);
+        std::string output;
+        for (const auto& line : state.terminalLines)
+            output += line.text + "\n";
+        std::size_t pos = 0;
+        for (auto result : results) {
+            pos = output.find(result, pos);
+            Require(pos != std::string::npos,
+                    name + " 缺少 " + std::string(result) + "\n" + output);
+            pos += result.size();
+        }
+    };
+    check("list",
+          {"demo ff", "demo paged", "demo demand", "demo mailbox", "demo banker", "demo deadlock"});
+    check("ff", {"空闲 10", "alloc 5 7  →  操作失败", "translate 5 0  →  0", "空闲 16"});
+    check("swap",
+          {"translate 1 3  →  3", "read 2 3  →  0", "translate 1 3  →  7", "read 1 3  →  57"});
+    check("paged",
+          {"translate 4 3  →  3", "translate 4 4  →  8", "translate 4 6  →  10", "无有效映射"});
+    check("demand",
+          {"已用 0", "缺页，尚未调入", "缺页=0", "read 1 2  →  42", "缺页=1", "已用 2", "缺页=2"});
+    check("fifo", {"缺页=4  置换=2  写回=1", "重新读出 42"});
+    check("pressure", {"P17 读", "未驻留", "P1 再读", "在内存", "P1 读回 42", "仍有 17 个进程"});
+    check("mailbox", {"sender=1 value=17", "sender=1 value=42", "WouldBlock"});
+    check("shared",
+          {"操作失败", "read 2 data 1  →  42", "read 1 data 1  →  99", "read 1 data 1  →  0"});
+    check("pipe", {"WouldBlock", "WouldBlock", "EndOfFile", "NoReaders"});
+    check("ordered", {"Granted", "Rejected", "Granted", "Granted"});
+    check("banker", {"撤销试分配", "自动批准 P1"});
+    for (int i = 0; i < 2; ++i)
+        check("deadlock", {"无安全序列", "deadlock  →  []", "deadlock  →  [1, 2]",
+                           "victim=2 granted=[1]", "deadlock  →  []", "available  →  [1, 1]"});
+    Require(state.processes.size() == 2 && state.tick == 0 && state.memoryUsedUnits == 1 &&
+                state.kernel->memory().readPrivate(1, 0) == 88 &&
+                state.memoryLab->read(1, 0) == 0 && state.kernel->resources()->available()[0] == 5,
+            "分项演示不应影响当前进程、内存实验和资源表");
+    Command(state, "ipc recv 2");
+    LastContains(state, "sender=1 value=73");
+}
+
+void TestDefaultDemandPaging() {
+    AppState state;
+    std::string error;
+    for (int i = 1; i <= Dram::privateMemoryUnits + 1; ++i)
+        Require(state.kernel->Create("p", "", "EXIT 0", error) == i, error);
+    SyncKernelState(state);
+    Require(state.memoryUsedUnits == 0 && state.kernel->readyPids().size() == 17,
+            "创建第 17 个进程不应调页或挂起进程");
+    Command(state, "mem translate 1 0");
+    LastContains(state, "缺页，尚未调入");
+    Command(state, "mem read 1 1");
+    Require(state.terminalLines.back().error, "越界访问应被拒绝");
+    Command(state, "mem stats");
+    LastContains(state, "缺页=0  置换=0  写回=0");
+    Command(state, "mem write 1 0 42");
+    for (int pid = 2; pid <= 17; ++pid) {
+        Command(state, "mem read " + std::to_string(pid) + " 0");
+        LastContains(state, "0");
+    }
+    Require(state.memoryUsedUnits == 16 && FindProcess(state, 1)->memoryUnits == 0 &&
+                FindProcess(state, 1)->state == "就绪" && FindProcess(state, 17)->memoryUnits == 1,
+            "换出一页后应同步两个进程的驻留量并保留就绪状态");
+    Command(state, "mem stats");
+    LastContains(state, "缺页=17  置换=1  写回=1");
+    Command(state, "mem read 1 0");
+    LastContains(state, "42");
+    Command(state, "mem stats");
+    LastContains(state, "缺页=18  置换=2  写回=1");
+    RemoveProcess(state, 1);
+    Require(state.memoryUsedUnits == 15, "退出应回收驻留页面");
+}
+
 void TestSystemDemo() {
     auto state = MakeDemoState();
     Command(state, "demo system");
     Require(state.running && state.tick == 0 && state.processes.size() == 2 &&
-                state.memoryUsedUnits == 7,
-            "联动演示应自动启动并为两个进程分配主存");
+                state.memoryUsedUnits == 0,
+            "联动演示应先建页表，首次私有读写前不占主存");
     Command(state, "mem partitions");
-    LastContains(state, "已用 7  空闲 9  利用率 43.75%");
+    LastContains(state, "已用 0  空闲 16");
+    Command(state, "mem write 1 3 42");
+    Require(state.memoryUsedUnits == 1, "首次写入只调入一页");
     Command(state, "tick 3");
     const auto& bank = *state.kernel->resources();
     const auto& first = *FindProcess(state, 1);
@@ -304,7 +390,7 @@ void TestMemoryAndReset() {
     Command(state, "memlab alloc 1 4");
     Command(state, "memlab write 1 3 57");
     Command(state, "memlab out 1");
-    Require(!state.memoryLab->read(1, 3) && state.memoryUsedUnits == 2,
+    Require(!state.memoryLab->read(1, 3) && state.memoryUsedUnits == 1,
             "换出未调用内存模块或污染进程主存");
     Command(state, "memlab in 1");
     Command(state, "memlab read 1 3");
@@ -337,6 +423,8 @@ int main() {
         TestFilesAndEditor();
         TestIpcAndResources();
         TestModuleDemos();
+        TestPersonalDemos();
+        TestDefaultDemandPaging();
         TestSystemDemo();
         TestExternalWakeup();
         TestDemandMemoryCommands();

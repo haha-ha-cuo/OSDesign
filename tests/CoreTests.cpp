@@ -62,7 +62,7 @@ void testBlockedProcesses() {
 }
 
 void testPrivateMemoryLifecycle() {
-    Core core;
+    Core core{.dram = Dram(MemoryManager::Layout::Partitioned)};
     PCB* first = nullptr;
     PCB* second = nullptr;
     if (core.createProcess(first, 6) != Core::SUCCESS ||
@@ -115,7 +115,7 @@ void testPrivateMemoryLifecycle() {
 }
 
 void testCreateWithAutomaticSwap() {
-    Core core;
+    Core core{.dram = Dram(MemoryManager::Layout::Partitioned)};
     Dispatcher::processes = {};
     PCB* first = nullptr;
     PCB* second = nullptr;
@@ -168,7 +168,7 @@ void testCreateWithAutomaticSwap() {
 }
 
 void testReadySuspendSwapCapacity() {
-    Core core;
+    Core core{.dram = Dram(MemoryManager::Layout::Partitioned)};
     Dispatcher::processes = {};
     PCB* first = nullptr;
     PCB* second = nullptr;

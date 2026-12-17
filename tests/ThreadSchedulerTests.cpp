@@ -22,6 +22,7 @@ void TestMapping() {
     AppState s;
     auto& p = Start(s, "COMPUTE 30\nTHREAD_EXIT");
     Require(p.threads.size() == 1 && p.workers.size() == 1, "启动应只有主线程");
+    ExecuteTerminalCommand(s, "mem write 1 0 42");
     AdvanceTick(s);
     Require(p.CPUTime == 1 && CpuPercent(s) == 50 && s.coreHistory[0].back() == 100 &&
                 s.coreHistory[1].back() == 0,

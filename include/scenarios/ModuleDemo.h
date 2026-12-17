@@ -1,5 +1,5 @@
 /**
- * 打开模拟终端，任选一条演示命令即可完整运行。
+ * demo list          查看内存、进程通信、资源与死锁的独立实验
  *
  * demo system        重置进程，自动运行资源申请、消息收发和内存回收
  * resource demo      银行家算法：逐次检查申请，查看每步分配和归还结果
@@ -20,6 +20,8 @@
 namespace interface {
 
 void StartSystemDemo(AppState& state);
+// 独立实验只向当前终端追加输出，进程、资源和页面均在临时会话中创建。
+void RunModuleDemo(AppState& state, std::string_view name);
 void PrintSystemStep(AppState& state, const LogEntry& event);
 void RunBankerDemo(AppState& state);
 void RunFifoDemo(AppState& state);

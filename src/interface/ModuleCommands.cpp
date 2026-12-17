@@ -378,6 +378,7 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
             config.layout = layout == "paged" ? Paged : DemandPaged;
             config.pageSize = args.number();
         } else if (layout == "first") {
+            config.layout = Partitioned;
             config.swapUnits = args.number();
         } else
             throw std::invalid_argument("布局：first / paged / demand-paged");
@@ -387,49 +388,54 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
         return;
     }
     if (lab && !state.memoryLab) throw std::invalid_argument("请先 memlab init");
-    if (lab && op == "stats") {
+    auto& dram = state.kernel->memory();
+    const auto& memory = lab ? *state.memoryLab : dram.privateMemory();
+    if (op == "stats") {
         args.end();
-        PrintMemoryStats(state, *state.memoryLab);
+        PrintMemoryStats(state, memory);
         return;
     }
-    auto& dram = state.kernel->memory();
     if (op == "partitions") {
         args.end();
-        const auto partitions = lab ? state.memoryLab->partitions() : dram.memoryPartitions();
-        PrintPartitions(state, partitions, lab);
+        PrintPartitions(state, memory.partitions(), lab);
         return;
     }
     const int pid = args.number();
-    if (op == "read" || op == "write" || (lab && op == "translate")) {
+    if (op == "read" || op == "write" || op == "translate") {
         const int offset = args.number();
         const int value = op == "write" ? args.number() : 0;
         args.end();
         // 地址查询只看映射，读写才会触发调入。
         if (op == "translate") {
-            const auto address = state.memoryLab->inspect(pid, offset);
+            const auto address = memory.inspect(pid, offset);
             if (address.status == MemoryManager::AccessStatus::PageFault)
                 AppendTerminal(state, "缺页，尚未调入");
             else if (address.physical)
                 AppendTerminal(state, std::to_string(*address.physical));
             else
-                Result(state, false);
+                AppendTerminal(state, "无有效映射，请检查 PID、偏移或换出状态", true);
             return;
         }
-        if (lab && state.memoryLab->handleFault(pid, offset)) AppendTerminal(state, "缺页，已调入");
-        if (op == "write")
-            Result(state, lab ? state.memoryLab->write(pid, offset, value)
-                              : dram.writePrivate(pid, offset, value));
-        else {
-            const auto result =
-                lab ? state.memoryLab->read(pid, offset) : dram.readPrivate(pid, offset);
-            if (result) AppendTerminal(state, std::to_string(*result));
-            else
-                Result(state, false);
+        const int before = memory.stats().faults;
+        if (lab) state.memoryLab->handleFault(pid, offset);
+        std::optional<int> result;
+        if (op == "write") {
+            if (lab ? state.memoryLab->write(pid, offset, value)
+                    : dram.writePrivate(pid, offset, value))
+                result = value;
+        } else {
+            result = lab ? memory.read(pid, offset) : dram.readPrivate(pid, offset);
         }
+        if (memory.stats().faults != before) {
+            AppendTerminal(state, "缺页，已调入");
+            if (!lab) SyncKernelState(state);
+        }
+        if (op == "read" && result) AppendTerminal(state, std::to_string(*result));
+        else
+            Result(state, result.has_value());
         return;
     }
-    if (!lab)
-        throw std::invalid_argument("进程主存支持 partitions / read / write；分配由进程创建管理");
+    if (!lab) throw std::invalid_argument("进程主存由进程创建管理，请输入 help mem 查看命令");
     if (op == "alloc") {
         const int units = args.number();
         args.end();
@@ -456,13 +462,15 @@ bool ExecuteModuleCommand(AppState& state, std::string_view command) {
         return false;
     try {
         if (module == "demo") {
-            const auto op = args.word();
+            const auto op = args.hasMore() ? args.word() : "list";
             args.end();
             if (op == "system") StartSystemDemo(state);
             else if (op == "log")
                 PrintSystemLog(state);
+            else if (op == "list")
+                PrintModuleHelp(state, "demo");
             else
-                throw std::invalid_argument("demo system 重置进程并自动运行；demo log 回看过程");
+                RunModuleDemo(state, op);
         } else if (module == "fs")
             FileCommand(state, args);
         else if (module == "thread")
@@ -499,7 +507,7 @@ bool ExecuteModuleCommand(AppState& state, std::string_view command) {
 void PrintModuleHelp(AppState& state, std::string_view module) {
     if (module.empty()) {
         for (const auto* line :
-             {"demo system   重置进程并自动运行；demo log 回看过程",
+             {"demo list     分模块演示；demo system 重置进程并自动运行",
               "help thread   添加、查看、让出和撤销用户线程",
               "help fs       文件、目录、权限、记录、磁盘统计和缓存",
               "help ipc      具名共享区与邮箱", "help pipe     管道读写和端点管理",
@@ -517,7 +525,20 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
         return;
     }
     for (const auto* line :
-         {"demo system 重置进程，自动演示资源申请、消息收发和主存回收",
+         {"demo list     以下分项独立运行，可重复演示",
+          "demo ff       首次适应、外部碎片与回收合并",
+          "demo swap     整进程换出、换入与重定位",
+          "demo paged    基本分页、跨页转换与末页越界",
+          "demo demand   默认请求分页、首次调入与命中",
+          "demo fifo     页面置换、脏页写回与缺页率",
+          "demo pressure 17 个进程共用 16 个页帧",
+          "demo mailbox  消息顺序与空邮箱",
+          "demo shared   具名共享内存、关联与分离",
+          "demo pipe     有界管道、满管道与关闭端点",
+          "demo ordered  有序申请预防死锁",
+          "demo banker   银行家算法、安全序列与重试",
+          "demo deadlock 死锁检测、解除与资源回收",
+          "demo system   重置当前进程，自动演示资源申请、消息收发和主存回收",
           "demo log 查看运行过程；resource table 查看资源；mem partitions 查看主存",
           "thread add <PID> <入口地址>  复用进程代码，地址从 0 开始",
           "thread list <PID>  查看用户线程、内核线程和逻辑 CPU 的映射",
@@ -537,7 +558,9 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "<最大需求...>",
           "resource request|release <PID> <数量...>；resource remove <PID>",
           "resource available|safe|deadlock|recover（recover 会终止内核选出的受害进程）",
-          "mem partitions；mem read <PID> <偏移>；mem write <PID> <偏移> <值>（真实进程主存）",
+          "mem partitions 查看驻留情况；mem stats 查看进程主存缺页、置换和写回次数",
+          "mem translate <PID> <偏移> 只查询映射；默认请求分页，每页 1 个单元",
+          "mem read <PID> <偏移>；mem write <PID> <偏移> <值>（私有读写按需调页）",
           "memlab demo 演示 FIFO；memlab stats 查看缺页、置换和写回次数",
           "memlab init first <容量> <交换容量>；仅动态分区支持 out|in <ID>",
           "memlab init <paged|demand-paged> <容量> <页大小>；请求分页在读写时调入",

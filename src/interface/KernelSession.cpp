@@ -24,7 +24,8 @@ private:
     KernelSession& session_;
 };
 
-KernelSession::KernelSession(bool singleCpu) : scheduler_(singleCpu) {
+KernelSession::KernelSession(bool singleCpu, MemoryManager::Layout layout)
+    : core_{.dram = Dram(layout)}, scheduler_(singleCpu) {
     cpu_.empty.value = 2;
 }
 
@@ -41,19 +42,22 @@ int KernelSession::Create(const std::string& name, const std::string& path,
         error = "程序指令解析失败";
         return 0;
     }
-    // 内存不足时，按内核线程的排队顺序为原有换出算法提供进程候选。
-    for (int pid : readyPids()) {
-        auto* candidate = entries_.at(pid).process.pcb;
-        if (candidate->state != PCB::READY) continue;
-        Process slot;
-        slot.pcb = candidate;
-        Dispatcher::processes.push(std::move(slot));
-    }
+    const auto layout = core_.dram.privateMemory().layout();
     std::vector<PCB*> swapCandidates;
-    for (const auto& [pid, entry] : entries_) {
-        auto* candidate = entry.process.pcb;
-        if (candidate->state == PCB::READY || candidate->state == PCB::BLOCK)
-            swapCandidates.push_back(candidate);
+    // 只有连续分区需要按就绪顺序选择整进程换出。
+    if (layout == MemoryManager::Layout::Partitioned) {
+        for (int pid : readyPids()) {
+            auto* candidate = entries_.at(pid).process.pcb;
+            if (candidate->state != PCB::READY) continue;
+            Process slot;
+            slot.pcb = candidate;
+            Dispatcher::processes.push(std::move(slot));
+        }
+        for (const auto& [pid, entry] : entries_) {
+            auto* candidate = entry.process.pcb;
+            if (candidate->state == PCB::READY || candidate->state == PCB::BLOCK)
+                swapCandidates.push_back(candidate);
+        }
     }
     PCB* pcb = nullptr;
     const auto result = core_.createProcess(pcb, memoryUnits);
@@ -65,7 +69,9 @@ int KernelSession::Create(const std::string& name, const std::string& path,
     }
     SyncThreads();
     if (result != Core::SUCCESS) {
-        error = "创建失败：PCB、主存或交换区不足";
+        error = layout == MemoryManager::Layout::DemandPaged
+                    ? "创建失败：PCB 已满或逻辑内存申请无效"
+                    : "创建失败：PCB、主存或交换区不足";
         return 0;
     }
     auto& entry = entries_[pcb->pid];
@@ -75,6 +81,11 @@ int KernelSession::Create(const std::string& name, const std::string& path,
     pcb->process = &entry.process;
     pcb->name = name.empty() ? "process_" + std::to_string(pcb->pid) : name;
     scheduler_.create(*pcb, 0);
+    if (layout == MemoryManager::Layout::DemandPaged) {
+        Record(pcb->pid, "建立页表，逻辑 " + std::to_string(memoryUnits) + " 单元，驻留 0 单元",
+               "创建进程");
+        return pcb->pid;
+    }
     for (const auto& part : core_.dram.memoryPartitions()) {
         if (part.pid != pcb->pid) continue;
         Record(pcb->pid,
@@ -101,8 +112,10 @@ void KernelSession::WakeGranted(std::span<const int> granted) {
 void KernelSession::ReleaseMemory(PCB* pcb, std::string action) {
     const int units = memoryUsed(pcb->pid);
     core_.releaseProcessMemory(*pcb);
-    Record(pcb->pid, units ? "释放主存 " + std::to_string(units) + " 单元" : "释放交换区",
-           std::move(action));
+    const bool paged = core_.dram.privateMemory().layout() != MemoryManager::Layout::Partitioned;
+    std::string message = paged ? "回收页表，" : "";
+    message += units || paged ? "释放主存 " + std::to_string(units) + " 单元" : "释放交换区";
+    Record(pcb->pid, std::move(message), std::move(action));
 }
 
 void KernelSession::SyncThreads() {

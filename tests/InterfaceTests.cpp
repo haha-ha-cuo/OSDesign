@@ -177,7 +177,7 @@ void TestMonitorClicks() {
     Require(app.state().running, "运行按钮未生效");
     ClickLabel(app, " || ");
     Require(!app.state().running && interface::SelectedProcess(app.state())->state == "就绪" &&
-                app.state().memoryUsedUnits == 4 &&
+                app.state().memoryUsedUnits == 0 &&
                 app.state().kernel->readyPids() == std::deque<int>({1, 2, 3, 4}),
             "暂停模拟应只停止自动推进，不应挂起进程或释放主存");
     const int tick = app.state().tick;
@@ -232,6 +232,9 @@ void TestMonitorClicks() {
 void TestAutomaticSuspendDisplay() {
     interface::AppComponent app;
     auto& state = app.state();
+    state.processes.clear();
+    state.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     state.running = false;
     std::string error;
     while (state.processes.size() < Dram::privateMemoryUnits) {
@@ -385,7 +388,7 @@ void TestDemoDisplay() {
     SendText(app, "demo system");
     app.OnEvent(ftxui::Event::Return);
     const auto start = RenderElement(app.OnRender(), 80, 24);
-    RequireContains(start, "分配主存 [0, 3]", "进程创建");
+    RequireContains(start, "建立页表，逻辑 4 单元", "进程创建");
     Require(start.find("REQUEST") == std::string::npos, "未执行指令时不应提前显示申请结果");
     ftxui::animation::Params advance(ftxui::animation::Duration(2.5F));
     app.OnAnimation(advance);
@@ -404,9 +407,9 @@ void TestDemoDisplay() {
     Require(!app.state().running && app.state().tick == 10, "运行结束应自动停止时钟");
     const auto log = RenderElement(app.OnRender(), 80, 24);
     RequireContains(log, "指令或事件", "运行表头");
-    RequireContains(log, "分配主存 [0, 3]", "联动日志开头");
+    RequireContains(log, "建立页表，逻辑 4 单元", "联动日志开头");
     RequireContains(log, "收到消息 42", "联动日志唤醒");
-    RequireContains(log, "释放主存 4 单元", "联动日志结尾");
+    RequireContains(log, "回收页表，释放主存 0 单元", "联动日志结尾");
     RequireContains(log, "空闲主存 16 单元", "资源回收结果");
     Require(log.find("RELEASE 2") < log.find("资源申请获批") &&
                 log.find("RECV") < log.find("邮箱为空") &&
@@ -592,7 +595,7 @@ void TestUiReadyQueueChanges() {
     Require(!monitor.OnEvent(state, ftxui::Event::Character('s')) &&
                 !monitor.OnEvent(state, ftxui::Event::Character('w')) &&
                 state.kernel->readyPids() == std::deque<int>({1, 2, 3}) &&
-                state.memoryUsedUnits == 3 && state.logs.size() == logCount,
+                state.memoryUsedUnits == 0 && state.logs.size() == logCount,
             "已移除的手动挂起和激活快捷键不应改变进程状态");
     interface::AdvanceTick(state);
     Require(state.kernel->readyPids() == std::deque<int>({2, 3}) && state.kernel->sliceUsed() == 1,
@@ -790,7 +793,7 @@ int main() {
         Require(state.cwd == "/examples", "默认目录错误");
         Require(interface::SelectedFile(state)->name == "producer.txt", "默认选中文件错误");
         Require(interface::CpuPercent(state) == 0, "CPU 采样窗口占用率错误");
-        Require(interface::MemoryPercent(state) == 25, "内存占用率错误");
+        Require(interface::MemoryPercent(state) == 0, "内存占用率错误");
         Require(state.cpuBusyWindow.empty(), "启动前不应有伪造的 CPU 采样");
         Require(state.cpuUsageHistory.empty(), "演示数据的 CPU 历史与摘要不一致");
 

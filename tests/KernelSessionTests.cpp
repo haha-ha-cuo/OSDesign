@@ -53,7 +53,8 @@ void TestPreemptionPreservesInstruction() {
 
 void TestReadySuspend() {
     interface::AppState state;
-    state.kernel = std::make_unique<interface::KernelSession>(true);
+    state.kernel =
+        std::make_unique<interface::KernelSession>(true, MemoryManager::Layout::Partitioned);
     state.timeQuantum = 2;
     const int first = Create(state, "COMPUTE 8\nEXIT 7");
     const int second = Create(state, "COMPUTE 3\nEXIT 9");
@@ -91,6 +92,8 @@ void TestReadySuspend() {
 
 void TestBlockedSuspendWithIo() {
     interface::AppState state;
+    state.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     const int first = Create(state, "IO 3\nCOMPUTE 1\nEXIT 0");
     const int second = Create(state, "IO 1\nCOMPUTE 1\nEXIT 0");
     interface::AdvanceTick(state);
@@ -124,7 +127,8 @@ void TestBlockedSuspendWithIo() {
 
 void TestBlockedSuspendWithSemaphore() {
     interface::AppState state;
-    state.kernel = std::make_unique<interface::KernelSession>(true);
+    state.kernel =
+        std::make_unique<interface::KernelSession>(true, MemoryManager::Layout::Partitioned);
     const int first = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     const int second = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     interface::AdvanceTick(state);
@@ -207,6 +211,8 @@ void TestSessionIsolationAndCancellation() {
     const auto readyBefore = Dispatcher::processes.size();
     const auto blockedBefore = Core::blockedProcesses.size();
     interface::AppState first;
+    first.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     interface::AppState second;
     Create(first, "WRITE 0 99\nIO 20\nEXIT 0");
     const int reader = Create(second, "ACCESS 0\nEXIT 0");
@@ -228,6 +234,8 @@ void TestSessionIsolationAndCancellation() {
             "UI 会话污染 CLI 静态状态");
 
     interface::AppState sem;
+    sem.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     const int waiter = Create(sem, "P 1\nEXIT 0");
     interface::AdvanceTick(sem);
     Require(sem.kernel->Suspend(waiter, error), "删除前的信号量阻塞挂起失败");
@@ -324,6 +332,8 @@ void TestCancellationPreservesPublishedData() {
 
 void TestLoadingAndCapacity() {
     interface::AppState state;
+    state.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     Create(state, "COMPUTE 1\nEXIT 0");
     interface::WriteFileContent(state, "/examples/program.txt", "INVALID 0");
     interface::RefreshFileState(state);
@@ -372,6 +382,8 @@ void TestLoadingAndCapacity() {
 
 void TestAutomaticBlockedSwapDisplay() {
     interface::AppState state;
+    state.kernel =
+        std::make_unique<interface::KernelSession>(false, MemoryManager::Layout::Partitioned);
     for (int i = 0; i < Dram::privateMemoryUnits; ++i)
         Create(state, "P 1\nEXIT 0");
     for (int i = 0; i < Dram::privateMemoryUnits; ++i)
