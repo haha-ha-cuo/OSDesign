@@ -35,11 +35,13 @@ public:
     };
     using SafetyTrace = std::vector<SafetyStep>;
 
+    // 初始化
     // 资源编号由 total 中的顺序决定，每种资源必须有正数份。
     ResourceManager(Quantities total, Policy policy);
-
     bool registerProcess(int pid, Quantities maximum);
     // 合法但暂时不能分配的请求会入队。可选的 trace 记录本次试分配的安全性检查。
+
+    // 资源管理
     RequestResult request(int pid, std::span<const int> amounts, SafetyTrace* trace = nullptr);
     // 空值表示无效操作；成功时返回此次释放后获批的等待者。
     std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
@@ -47,6 +49,7 @@ public:
     void cancelRequest(int pid);
     std::optional<std::vector<int>> removeProcess(int pid);
 
+    // 状态查询
     // 视图在本管理器的生命周期内有效，内容随分配和释放更新。
     std::span<const int> available() const;
     const std::map<int, ProcessResources>& table() const;
@@ -55,23 +58,24 @@ public:
     // 找不到能让所有进程顺利结束的顺序时，返回空值。
     std::optional<std::vector<int>> safeSequence() const;
 
+    // 死锁检测与解除
     std::vector<int> detectDeadlock() const;
     // 检测模式中回收一个死锁进程的资源记录，受害 PID 取检测结果中的最大值。
     std::optional<Recovery> recoverOne();
 
 private:
+    Quantities total_;
+    Policy policy_;
+    Quantities available_;
+    std::map<int, ProcessResources> processes_;
+    std::deque<int> waiting_;
+
     bool validAmounts(std::span<const int> amounts) const;
     bool canGrant(int pid, std::span<const int> amounts, SafetyTrace* trace = nullptr) const;
     void grant(ProcessResources& process, std::span<const int> amounts);
     std::vector<int> retryWaiters();
     std::optional<std::vector<int>> safeAfter(int trialPid, std::span<const int> trial,
                                               SafetyTrace* trace = nullptr) const;
-
-    Quantities total_;
-    Policy policy_;
-    Quantities available_;
-    std::map<int, ProcessResources> processes_;
-    std::deque<int> waiting_;
 };
 
 #endif

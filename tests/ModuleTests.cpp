@@ -14,26 +14,22 @@ void require(bool condition, const char* message) {
 }
 
 void testPartitionPlacement() {
-    using enum MemoryManager::Placement;
-    for (const auto placement : {FirstFit, BestFit}) {
-        MemoryManager memory({64, MemoryManager::Layout::Partitioned, placement});
-        require(memory.allocate(1, 12) && memory.allocate(2, 10) && memory.allocate(3, 8) &&
-                    memory.allocate(4, 6) && memory.allocate(5, 10) && memory.release(2) &&
-                    memory.release(4) && memory.allocate(6, 5),
-                "动态分区分配失败");
-        require(memory.translate(6, 0) == (placement == FirstFit ? 12 : 30),
-                "首次适应与最佳适应的选址错误");
-        for (int pid : {1, 3, 5, 6}) {
-            require(memory.release(pid), "分区没有被回收");
-        }
-        require(memory.partitions().size() == 1 && memory.partitions().front().units == 64,
-                "连续空洞没有合并");
+    MemoryManager memory({.units = 64, .placement = MemoryManager::Placement::FirstFit});
+    require(memory.allocate(1, 12) && memory.allocate(2, 10) && memory.allocate(3, 8) &&
+                memory.allocate(4, 6) && memory.allocate(5, 10) && memory.release(2) &&
+                memory.release(4) && memory.allocate(6, 6),
+            "动态分区分配失败");
+    require(memory.translate(6, 0) == 12, "首次适应应选第一个足够大的空闲区，即使后面有等长分区");
+    for (int pid : {1, 3, 5, 6}) {
+        require(memory.release(pid), "分区没有被回收");
     }
+    require(memory.partitions().size() == 1 && memory.partitions().front().units == 64,
+            "连续空洞没有合并");
 }
 
 void testPaging() {
     using enum MemoryManager::Layout;
-    MemoryManager pages({12, Paged, MemoryManager::Placement::FirstFit, 4});
+    MemoryManager pages({.units = 12, .layout = Paged, .pageSize = 4});
     require(pages.allocate(1, 4) && pages.allocate(2, 4) && pages.allocate(3, 4) &&
                 pages.write(2, 0, 17) && pages.release(1) && pages.release(3) &&
                 pages.allocate(4, 7),
@@ -51,8 +47,7 @@ void testPaging() {
 
 void testDemandPaging() {
     using enum MemoryManager::AccessStatus;
-    MemoryManager memory(
-        {8, MemoryManager::Layout::DemandPaged, MemoryManager::Placement::FirstFit, 4});
+    MemoryManager memory({.units = 8, .layout = MemoryManager::Layout::DemandPaged, .pageSize = 4});
     require(memory.allocate(1, 11) && memory.partitions().size() == 1 &&
                 memory.partitions().front().pid == 0 && memory.inspect(1, 1).status == PageFault &&
                 memory.inspect(1, 11).status == Invalid && !memory.handleFault(1, 11),
@@ -88,8 +83,7 @@ void testSharedFrames() {
 }
 
 void testSwap() {
-    MemoryManager memory(
-        {12, MemoryManager::Layout::Partitioned, MemoryManager::Placement::FirstFit, 1, 6});
+    MemoryManager memory({.units = 12, .swapUnits = 6});
     require(memory.allocate(1, 4) && memory.allocate(2, 4) && memory.write(1, 3, 57) &&
                 memory.swapOut(1) && !memory.read(1, 3) && !memory.swapOut(2) &&
                 memory.allocate(3, 4) && memory.read(3, 3) == 0 && memory.allocate(4, 4),

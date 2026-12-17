@@ -182,29 +182,19 @@ std::span<const MemoryManager::Partition> MemoryManager::partitions() const {
 
 std::optional<int> MemoryManager::reserve(std::vector<Partition>& partitions, int pid,
                                           int units) const {
-    std::size_t chosen = partitions.size();
     for (std::size_t i = 0; i < partitions.size(); ++i) {
-        const auto& partition = partitions[i];
+        const auto partition = partitions[i];
         if (partition.pid != 0 || partition.units < units) {
             continue;
         }
-        if (chosen == partitions.size() || partition.units < partitions[chosen].units) {
-            chosen = i;
+        if (partition.units > units) {
+            const Partition rest{partition.start + units, partition.units - units, 0};
+            partitions.insert(partitions.begin() + i + 1, rest);
         }
-        if (config_.placement == Placement::FirstFit || partition.units == units) {
-            break;
-        }
+        partitions[i] = {partition.start, units, pid};
+        return partition.start;
     }
-    if (chosen == partitions.size()) {
-        return std::nullopt;
-    }
-    const Partition freePartition = partitions[chosen];
-    if (freePartition.units > units) {
-        const Partition rest{freePartition.start + units, freePartition.units - units, 0};
-        partitions.insert(partitions.begin() + chosen + 1, rest);
-    }
-    partitions[chosen] = {freePartition.start, units, pid};
-    return freePartition.start;
+    return std::nullopt;
 }
 
 void MemoryManager::freeRegion(int base) {

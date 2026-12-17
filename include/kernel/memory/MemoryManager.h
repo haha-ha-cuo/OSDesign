@@ -10,7 +10,7 @@
 class MemoryManager {
 public:
     enum class Layout { Partitioned, Paged, DemandPaged };
-    enum class Placement { FirstFit, BestFit };
+    enum class Placement { FirstFit };
     enum class AccessStatus { Resident, PageFault, Invalid };
 
     struct Config {
@@ -38,10 +38,10 @@ public:
         int writeBacks = 0; // 脏页写回次数
     };
 
-    // 采用模拟内存单元；分页容量必须是页大小的整数倍，swapUnits 仅用于整进程交换。
+    // 每个模拟单元存放一个 int。分页容量必须是页大小的整数倍，swapUnits 仅用于整进程交换。
     explicit MemoryManager(Config config);
 
-    // 动态分区申请连续空间，常规分页分配全部页帧，请求分页只建立页表。
+    // 动态分区按首次适应分配连续空间，常规分页分配全部页帧，请求分页只建立页表。
     bool allocate(int pid, int units);
     bool release(int pid);
     bool swapOut(int pid);

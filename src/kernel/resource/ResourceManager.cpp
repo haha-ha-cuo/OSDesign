@@ -85,6 +85,7 @@ ResourceManager::RequestResult ResourceManager::request(int pid, std::span<const
             }
         }
     }
+    // 死锁避免：银行家算法先试分配，能找到安全序列才批准。
     if (!canGrant(pid, amounts, trace)) {
         Quantities pending(amounts.begin(), amounts.end());
         waiting_.push_back(pid);

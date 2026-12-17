@@ -377,12 +377,10 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
         if (layout == "paged" || layout == "demand-paged") {
             config.layout = layout == "paged" ? Paged : DemandPaged;
             config.pageSize = args.number();
-        } else if (layout == "first" || layout == "best") {
-            config.placement = layout == "first" ? MemoryManager::Placement::FirstFit
-                                                 : MemoryManager::Placement::BestFit;
+        } else if (layout == "first") {
             config.swapUnits = args.number();
         } else
-            throw std::invalid_argument("布局：first / best / paged / demand-paged");
+            throw std::invalid_argument("布局：first / paged / demand-paged");
         args.end();
         state.memoryLab = std::make_unique<MemoryManager>(config);
         AppendTerminal(state, "内存模块实验已初始化（独立于进程主存）");
@@ -541,7 +539,7 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "resource available|safe|deadlock|recover（recover 会终止内核选出的受害进程）",
           "mem partitions；mem read <PID> <偏移>；mem write <PID> <偏移> <值>（真实进程主存）",
           "memlab demo 演示 FIFO；memlab stats 查看缺页、置换和写回次数",
-          "memlab init <first|best> <容量> <交换容量>；仅动态分区支持 out|in <ID>",
+          "memlab init first <容量> <交换容量>；仅动态分区支持 out|in <ID>",
           "memlab init <paged|demand-paged> <容量> <页大小>；请求分页在读写时调入",
           "memlab alloc <ID> <大小>；free <ID>；partitions",
           "memlab read|translate <ID> <偏移>；write <ID> <偏移> <值>",

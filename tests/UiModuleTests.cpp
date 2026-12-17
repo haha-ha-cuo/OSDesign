@@ -300,7 +300,7 @@ void TestMemoryAndReset() {
     auto state = TwoProcesses();
     Command(state, "mem write 1 0 12");
     Require(state.kernel->memory().readPrivate(1, 0) == 12, "mem 未操作进程真实主存");
-    Command(state, "memlab init best 8 4");
+    Command(state, "memlab init first 8 4");
     Command(state, "memlab alloc 1 4");
     Command(state, "memlab write 1 3 57");
     Command(state, "memlab out 1");
