@@ -9,12 +9,12 @@ cmake --build build -j
 ```
 
 使用 `--rr` 启动后自动加载 `programFiles` 列出的 5 个文件。文件列表见 [Demo.cpp](../src/scenarios/Demo.cpp)。
-直接启动时也运行 RR 演示。CMake 提供 `examples` 的绝对路径。
+不带参数启动时进入交互界面。CMake 提供 `examples` 的绝对路径。
 每个文件创建一个进程，全部在 `t=0` 按列表顺序进入就绪队列：
 
 | 文件 | 覆盖场景 |
 | --- | --- |
-| `fcfs_cpu.txt` | 连续计算指令，抢占后恢复剩余进度 |
+| `fcfs_cpu.txt` | 连续计算 6 tick，时间片到期后重新排队执行退出指令 |
 | `fcfs_io.txt` | 计算、I/O 阻塞、恢复计算 |
 | `fcfs_read.txt` | 首条指令为 READ，单设备排队 |
 | `fcfs_yield.txt` | 主动让出 CPU，重新排到就绪队尾 |
@@ -22,7 +22,7 @@ cmake --build build -j
 
 COMPUTE、ACCESS、WRITE、JUMP、P、V 或 CPU 空闲推进全局时钟；每 tick 同时为单个 I/O 设备的队首请求服务一次。
 I/O 提交、YIELD、EXIT 和调度不消耗 tick，唤醒不抢占当前进程。
-每 tick 等待 100 ms 真实时间，RR 时间片为 5 tick。节拍间隔由 `CLOCK::tickInterval` 配置，时间片由 `Core::timeQuantum` 配置。节拍定义见 [CLOCK.h](../include/kernel/core/CLOCK.h)。
+每 tick 等待 100 ms 真实时间，RR 默认时间片为 6 tick。节拍间隔由 `CLOCK::tickInterval` 配置，时间片由 `Core::timeQuantum` 配置。节拍定义见 [CLOCK.h](../include/kernel/core/CLOCK.h)。
 文件末尾未写 EXIT 时按 `EXIT 0` 处理。进程退出码记录在日志中，模拟程序成功完成返回 0。
 
 预期汇总：
@@ -51,7 +51,7 @@ JUMP 次数，第十次跳转后注入 EXIT，因此双方各完成 20 次读写
 
 容量为 1 且只有一对生产者/消费者时，empty/full 已经限制了双方进入临界区的时机，
 通常看不到 mutex 阻塞。这里使用容量 2，并在持有 mutex 时执行 `COMPUTE 6`，
-超过 5 tick 的时间片，使另一个进程能在持锁者被抢占后尝试 `P 0`，展示真实的锁等待。
+加上读写和释放锁的指令，临界区的执行时间超过 6 tick。持锁者被抢占后，另一个进程可执行 `P 0` 并进入锁等待。
 
 日志中可观察：
 

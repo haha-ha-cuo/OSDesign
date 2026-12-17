@@ -37,7 +37,8 @@ int runDemo(bool producerConsumer) {
     if (producerConsumer) {
         cpu.empty.value = 2;
         std::cout << "生产者—消费者：容量=2，mutex=1 full=0 empty=2，各完成20次读写\n"
-                  << "P/V 参数：0=mutex，1=full，2=empty；持锁 COMPUTE 6，时间片=5\n";
+                  << "P/V 参数：0=mutex，1=full，2=empty；持锁 COMPUTE 6，时间片="
+                  << core.timeQuantum << '\n';
     }
 
     for (std::size_t i = 0; i < processes.size(); ++i) {

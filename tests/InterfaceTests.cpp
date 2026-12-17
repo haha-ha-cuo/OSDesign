@@ -204,6 +204,8 @@ void TestMonitorClicks() {
     Require(interface::VisibleProcesses(app.state()).size() == 1, "点击搜索未接收输入");
     app.OnEvent(ftxui::Event::Escape);
     ClickLabel(app, "[调度]");
+    Require(app.state().timeQuantum == 6 && app.state().draftQuantum == 6,
+            "默认 RR 时间片应为 6 tick");
     ClickLabel(app, "SJF");
     ClickLabel(app, "[ 应用并重置 ]");
     Require(!app.state().dialog.error.empty() &&
@@ -211,7 +213,7 @@ void TestMonitorClicks() {
             "未实现的策略不应显示应用成功");
     ClickLabel(app, "FCFS");
     ClickLabel(app, "[ + ]");
-    Require(app.state().draftQuantum == 6, "时间片增加按钮无效");
+    Require(app.state().draftQuantum == 7, "时间片增加按钮无效");
     ClickLabel(app, "[ − ]");
     ClickLabel(app, "[ 应用并重置 ]");
     Require(app.state().policy == interface::SchedulePolicy::Fcfs && app.state().tick == 0,
@@ -498,7 +500,7 @@ interface::AppState MakeRrState(int quantum) {
 }
 
 void TestUiRoundRobin() {
-    for (int quantum : {1, 2, 5, 20}) {
+    for (int quantum : {1, 2, 5, 6, 20}) {
         auto state = MakeRrState(quantum);
         state.processSortDescending = true;
         state.processFilter = "rr_3";

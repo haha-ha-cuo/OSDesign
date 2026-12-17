@@ -53,7 +53,8 @@ public:
     static void signal(ExecutionContext* pcb, Semaphore* semaphore);
     static void block(ExecutionContext* pcb, Semaphore* semaphore);
     static void wakeup(ExecutionContext* pcb, Semaphore* semaphore);
-    int timeQuantum = 5;
+    static constexpr int defaultTimeQuantum = 6;
+    int timeQuantum = defaultTimeQuantum;
     void RR(CPU* cpu);
     int sliceUsed = 0;
     enum SemaphoreType {

@@ -117,7 +117,7 @@ AppState MakeDemoState() {
     check(WriteFileContent(state, "/home/student/notes.txt", "OSDesign 实验记录"));
     check(state.files->chmod("/home/student/notes.txt", 0, 4, 4));
     RefreshFileState(state);
-    ResetProcessSimulation(state, SchedulePolicy::Rr, 5);
+    ResetProcessSimulation(state, state.policy, state.timeQuantum);
     state.running = true;
 
     state.cwd = "/examples";

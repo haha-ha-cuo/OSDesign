@@ -12,11 +12,11 @@ endif()
 string(REGEX MATCHALL "\\[t=[0-9]+ PID=[0-9]+\\] READY → RUNNING" dispatches "${output}")
 set(expected
         "[t=0 PID=1] READY → RUNNING"
-        "[t=5 PID=2] READY → RUNNING"
-        "[t=6 PID=3] READY → RUNNING"
-        "[t=6 PID=4] READY → RUNNING"
-        "[t=7 PID=5] READY → RUNNING"
-        "[t=7 PID=1] READY → RUNNING"
+        "[t=6 PID=2] READY → RUNNING"
+        "[t=7 PID=3] READY → RUNNING"
+        "[t=7 PID=4] READY → RUNNING"
+        "[t=8 PID=5] READY → RUNNING"
+        "[t=8 PID=1] READY → RUNNING"
         "[t=8 PID=4] READY → RUNNING"
         "[t=10 PID=2] READY → RUNNING"
         "[t=12 PID=3] READY → RUNNING"
@@ -28,9 +28,9 @@ if(NOT "${dispatches}" STREQUAL "${expected}")
 endif()
 
 foreach(line IN ITEMS
-        "[t=8 PID=2] BLOCK → READY"
-        "[t=10 PID=3] BLOCK → READY"
-        "[t=12 PID=5] BLOCK → READY"
+        "[t=9 PID=2] BLOCK → READY"
+        "[t=11 PID=3] BLOCK → READY"
+        "[t=13 PID=5] BLOCK → READY"
         "[t=16 PID=5] BLOCK → READY"
         "[t=15] IDLE"
         "PROCESS PID=1 state=END CPU=6 exit=0"

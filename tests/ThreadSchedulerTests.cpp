@@ -161,6 +161,27 @@ void TestAfterSystemDemo() {
     Require(!s.systemDemo && p.CPUTime == 2, "联动演示结束后应恢复双 CPU 派发");
 }
 
+void TestDefaultQuantum() {
+    AppState s;
+    auto& p = Start(s, "COMPUTE 20\nTHREAD_EXIT");
+    s.kernel->AddThread(p.pid, 0);
+    s.kernel->AddThread(p.pid, 0);
+    auto& next = Start(s, "COMPUTE 20\nTHREAD_EXIT");
+    for (int i = 0; i < 5; ++i)
+        AdvanceTick(s);
+    Require(s.kernel->sliceUsed(0) == 5 && s.kernel->sliceUsed(1) == 5 && next.CPUTime == 0,
+            "两个内核线程在第 5 拍不应被抢占");
+    AdvanceTick(s);
+    Require(s.kernel->runningPid(0) == next.pid && s.kernel->sliceUsed(0) == 0 &&
+                s.kernel->sliceUsed(1) == 0 && next.CPUTime == 0,
+            "第 6 拍结束后应将 CPU 交给等待的内核线程");
+    for (const auto& [tid, thread] : p.threads)
+        Require(thread.CPUTime == 4 && thread.used == 0,
+                "用户线程应按 2 tick 轮转且在抢占时用完时间片");
+    AdvanceTick(s);
+    Require(next.CPUTime == 1, "新派发的线程应从第 7 拍开始计费");
+}
+
 void TestDualRoundRobin() {
     AppState s;
     s.timeQuantum = 1;
@@ -232,6 +253,7 @@ int main() {
         TestIndependentWait();
         TestResourceWait();
         TestAfterSystemDemo();
+        TestDefaultQuantum();
         TestDualRoundRobin();
         TestExample();
         TestMultiProcessExamples();

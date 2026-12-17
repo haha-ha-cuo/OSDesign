@@ -99,7 +99,7 @@ struct AppState {
     bool systemDemo = false;
     int tick = 0;
     SchedulePolicy policy = SchedulePolicy::Rr;
-    int timeQuantum = 5;
+    int timeQuantum = Core::defaultTimeQuantum;
     std::unique_ptr<KernelSession> kernel = std::make_unique<KernelSession>();
 
     std::deque<double> cpuBusyWindow;
@@ -144,7 +144,7 @@ struct AppState {
 
     DialogState dialog;
     SchedulePolicy draftPolicy = SchedulePolicy::Rr;
-    int draftQuantum = 5;
+    int draftQuantum = timeQuantum;
 };
 
 // 加载仓库示例，创建使用真实内核的默认实验。
