@@ -710,18 +710,6 @@ Element AppComponent::RenderProcessDetailsDialog() const {
     body.push_back(theme::LabelValue("程序路径", ShortenText(process->path, 38), 10));
     body.push_back(theme::LabelValue("等待原因", process->waitReason, 10));
     body.push_back(text(" "));
-    body.push_back(text(" 线程") | ftxui::bold | ftxui::color(theme::kText));
-    body.push_back(text("  TID   状态    PC   CPU(t)") | ftxui::color(theme::kMuted));
-    for (const ThreadInfo& thread : process->threads) {
-        body.push_back(hbox({
-            text("  " + theme::FitText(std::to_string(thread.tid), 5)),
-            text(theme::FitText(thread.state, 8)),
-            text(theme::FitText(PadNumber(thread.pc, 2), 5)),
-            text(std::to_string(thread.cpuTime)),
-        }));
-    }
-    if (process->threads.empty()) body.push_back(text("  无线程") | ftxui::color(theme::kMuted));
-    body.push_back(text(" "));
     body.push_back(hbox({
         text(" "),
         dialogHits_.Bind(LocateProgram, text("[ 定位程序 ]")),

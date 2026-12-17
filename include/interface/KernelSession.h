@@ -2,10 +2,9 @@
 #define OSDESIGN_INTERFACE_KERNELSESSION_H
 
 #include "kernel/core/CPU.h"
-#include "kernel/process/UserThread.h"
+#include "kernel/process/ThreadScheduler.h"
 #include <array>
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,7 +16,6 @@ public:
     struct Entry {
         Process process;
         std::string path;
-        std::unique_ptr<UserThreadScheduler> threads;
     };
     struct Event {
         int tick;
@@ -25,18 +23,20 @@ public:
         std::string message;
         std::string action;
     };
-    KernelSession();
+    explicit KernelSession(bool singleCpu = false);
     KernelSession(const KernelSession&) = delete;
     KernelSession& operator=(const KernelSession&) = delete;
     int Create(const std::string& name, const std::string& path, const std::string& source,
                std::string& error, int memoryUnits = 1);
-    // 推进一个时钟 tick，返回实际消耗 CPU 的 PID，空闲返回 0。
-    int Step(bool roundRobin, int quantum);
-    int CreateThreadProcess(const std::string& name, const std::string& path,
-                            const std::string& source, std::string& error);
-    int AddThread(int pid, const std::string& name, const std::string& source, std::string& error);
+    // 每个逻辑 CPU 最多执行一个计费 tick，返回各自实际执行的 PID，0 表示空闲。
+    using CpuSample = std::array<int, ThreadScheduler::cpuCount>;
+    CpuSample Step(bool roundRobin, int quantum, bool sequential = false);
+    // 在现有程序的指定指令地址创建用户线程。失败返回 -1。
+    int AddThread(int pid, int address);
     bool KillThread(int pid, int tid);
-    bool YieldThread(int pid);
+    bool YieldThread(int pid, int tid);
+    int cpuCount() const { return scheduler_.capacity(); }
+    int cpuFor(const TCB& t) const;
     IpcManager& ipc() { return core_.ipc; }
     std::optional<ResourceManager>& resources() { return core_.resources; }
     bool SendMessage(int sender, int recipient, int value);
@@ -47,8 +47,11 @@ public:
     void Remove(int pid);
     const std::map<int, Entry>& entries() const { return entries_; }
     int tick() const { return tick_; }
-    int runningPid() const { return cpu_.pcb ? cpu_.pcb->pid : 0; }
-    int sliceUsed() const { return core_.sliceUsed; }
+    int runningPid(int cpu = 0) const {
+        auto* t = scheduler_.current(cpu);
+        return t ? t->pid : 0;
+    }
+    int sliceUsed(int cpu = 0) const { return scheduler_.slice(cpu); }
     std::deque<int> readyPids() const;
     int memoryUsed(int pid = 0) const;
     int sharedValue(int index) const { return buffer_[index]; }
@@ -56,15 +59,20 @@ public:
 
 private:
     class Scope;
-    void Dispatch();
+    void SyncThreads();
+    void Dispatch(bool sequential);
+    void EndThread(TCB& t, bool killed);
+    bool Prepare(int cpu);
+    CPU::State Execute(TCB& task, Instruction instruction);
     void Finish(PCB* pcb, bool error);
     void ReleaseMemory(PCB* pcb, std::string action);
     void Record(int pid, std::string message, std::string action = {});
     Core core_;
+    // 两个逻辑 CPU 按编号共用指令执行器，信号量和许可表在整个会话内共享。
     CPU cpu_;
+    ThreadScheduler scheduler_;
     std::map<int, Entry> entries_;
-    std::queue<Process> ready_;
-    std::queue<PCB*> blocked_;
+    std::queue<ExecutionContext*> blocked_;
     std::array<int, Dram::sharedBufferSize> buffer_{};
     int tick_ = 0;
     std::vector<Event> events_;

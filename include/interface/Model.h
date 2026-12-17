@@ -36,13 +36,6 @@ enum class DialogKind {
     FileActions,
 };
 
-struct ThreadInfo {
-    int tid = 0;
-    std::string state;
-    int pc = 0;
-    int cpuTime = 0;
-};
-
 struct ProcessInfo {
     int pid = 0;
     int ppid = 0;
@@ -59,9 +52,9 @@ struct ProcessInfo {
     std::string waitReason;
     PCB::Wait wait = PCB::Wait::None;
     int priority = 0;
-    // 每个元素表示一个 tick 是否占用 CPU，长度上限为 kCpuWindow。
-    std::deque<bool> cpuWindow;
-    std::vector<ThreadInfo> threads;
+    int threadCount = 0; // 包含阻塞和挂起的存活用户线程
+    // 每拍占用的逻辑 CPU 比例，两个逻辑 CPU 分别计半份。
+    std::deque<double> cpuWindow;
 };
 
 struct LogEntry {
@@ -109,7 +102,9 @@ struct AppState {
     int timeQuantum = 5;
     std::unique_ptr<KernelSession> kernel = std::make_unique<KernelSession>();
 
-    std::deque<bool> cpuBusyWindow;
+    std::deque<double> cpuBusyWindow;
+    std::array<std::deque<bool>, ThreadScheduler::cpuCount> coreBusy;
+    std::array<std::deque<double>, ThreadScheduler::cpuCount> coreHistory;
     // 最近 60 tick 各自结束时的窗口占用率（0–100），用于绘制历史折线。
     std::deque<double> cpuUsageHistory;
     std::vector<ProcessInfo> processes;

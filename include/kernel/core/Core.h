@@ -23,7 +23,7 @@ public:
 
     typedef struct Semaphore {
         int value;
-        std::list<PCB*> PCBlist;
+        std::list<ExecutionContext*> PCBlist;
     } Semaphore;
     /**
      * 创建 PCB 并申请私有内存；不足时优先按就绪队列顺序换出，无就绪进程则选择阻塞进程。
@@ -46,13 +46,13 @@ public:
     void wakeGranted(std::span<const int> granted);
     int pid_ = 1;
     int allocatePid() { return pid_++; }
-    inline static std::queue<PCB*> blockedProcesses;
+    inline static std::queue<ExecutionContext*> blockedProcesses;
     IO io;
     State processBlocked();
-    static void wait(PCB* pcb, Semaphore* semaphore);
-    static void signal(PCB* pcb, Semaphore* semaphore);
-    static void block(PCB* pcb, Semaphore* semaphore);
-    static void wakeup(PCB* pcb, Semaphore* semaphore);
+    static void wait(ExecutionContext* pcb, Semaphore* semaphore);
+    static void signal(ExecutionContext* pcb, Semaphore* semaphore);
+    static void block(ExecutionContext* pcb, Semaphore* semaphore);
+    static void wakeup(ExecutionContext* pcb, Semaphore* semaphore);
     int timeQuantum = 5;
     void RR(CPU* cpu);
     int sliceUsed = 0;
@@ -69,7 +69,7 @@ public:
 
 private:
     PCB* findProcess(int pid);
-    static void resume(PCB* pcb);
+    static void resume(ExecutionContext* pcb);
 };
 
 #endif

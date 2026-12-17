@@ -138,6 +138,9 @@ void TestTerminalCompletion() {
             "候选列表上方应回显补全前的命令");
     RequireContains(state.terminalLines.back().text, "fcfs_cpu.txt", "多个程序");
     RequireContains(state.terminalLines.back().text, "fcfs_io.txt", "多个程序");
+    complete("run mu", "run multi_");
+    RequireContains(state.terminalLines.back().text, "multi_cpu.txt", "多进程计算示例");
+    RequireContains(state.terminalLines.back().text, "multi_io.txt", "多进程 I/O 示例");
     complete("run ", "run ");
     Require(state.terminalLines.back().text.find("README.txt") == std::string::npos,
             "普通文本不应出现在程序候选中");
@@ -300,16 +303,28 @@ void TestExplorerClicks() {
 
 void TestSummaryLayout() {
     interface::AppComponent app;
-    app.state().cpuBusyWindow.assign(60, true);
-    for (int i = 0; i < 14; ++i)
-        app.state().cpuBusyWindow[i] = false;
+    app.state().coreHistory[0] = {76.0};
+    app.state().coreHistory[1] = {34.0};
     app.state().memoryUsedUnits = 10;
     app.state().running = false;
-    for (int width : {120, 150, 180}) {
+    for (int width : {80, 100, 120, 150, 180, 240}) {
         const auto screen = RenderScreen(app.OnRender(), width);
-        const auto [cpuX, cpuY] = FindLabel(screen, "CPU");
+        const auto [cpuX, cpuY] = FindLabel(screen, "CPU 1");
+        const auto [cpu2X, cpu2Y] = FindLabel(screen, "CPU 2");
         const auto [memoryX, memoryY] = FindLabel(screen, "内存");
-        Require(cpuY == memoryY && std::abs(memoryX - width / 2) <= 4, "CPU 与内存面板未等宽");
+        Require(cpuY == cpu2Y && cpuY == memoryY && cpuX < cpu2X && cpu2X < memoryX,
+                "面板顺序或标题对齐错误");
+        std::vector<int> widths;
+        int left = 2;
+        for (int x = 2; x < width - 2; ++x) {
+            if (screen.CellAt(x, cpuY - 1).character != "┐") continue;
+            Require(screen.CellAt(left, cpuY - 1).character == "┌", "顶部面板间距错误");
+            widths.push_back(x - left + 1);
+            left = x + 2;
+        }
+        Require(widths.size() == 3 && left == width - 1 &&
+                    std::ranges::max(widths) - std::ranges::min(widths) <= 1,
+                "三个面板应等宽且填满可用空间");
         const auto [valueX, valueY] = FindLabel(screen, "█▀▀ ▀▀█");
         int barX = -1;
         int barY = -1;
@@ -321,8 +336,18 @@ void TestSummaryLayout() {
                     break;
                 }
         Require(barY > valueY && barX == valueX, "内存进度条未位于百分比下方并左对齐");
-        const auto [cpuValueX, cpuValueY] = FindLabel(screen, "▀▀█ █▀▀");
-        Require(cpuValueX > cpuX - 2 && cpuValueY == valueY, "CPU、内存百分比位置不协调");
+        const bool compact = width < 120;
+        const auto [cpuValueX, cpuValueY] = FindLabel(screen, compact ? "76%" : "▀▀█ █▀▀");
+        const auto [cpu2ValueX, cpu2ValueY] = FindLabel(screen, compact ? "34%" : "▀▀█ █ █");
+        Require(cpuValueX == cpuX && cpu2ValueX == cpu2X && cpuValueY == cpu2ValueY &&
+                    (compact || cpuValueY == valueY) && valueX == memoryX,
+                "CPU、内存百分比位置不协调");
+        for (int start : {cpuX, cpu2X}) {
+            int cells = 0;
+            for (int x = start; x < start + widths.front() - 3; ++x)
+                if (screen.CellAt(x, cpuY + 2).foreground_color == interface::theme::kGrid) ++cells;
+            Require(cells >= 11, "CPU 曲线可视宽度不足");
+        }
         int tabLine = 0;
         for (int x = 0; x < width; ++x) {
             const auto& cell = screen.CellAt(x, 2);
@@ -363,8 +388,12 @@ void TestDemoDisplay() {
     ftxui::animation::Params advance(ftxui::animation::Duration(2.5F));
     app.OnAnimation(advance);
     interface::ActivityMonitorView monitor;
-    RequireContains(RenderElement(monitor.Render(app.state()), 100, 40), "银行家：试分配不安全",
-                    "活动监视器等待原因");
+    const auto narrow = RenderElement(monitor.Render(app.state()), 100, 40);
+    RequireContains(narrow, "CPU 1", "窄窗口逻辑 CPU 1");
+    RequireContains(narrow, "CPU 2", "窄窗口逻辑 CPU 2");
+    RequireContains(narrow, "100%", "逻辑 CPU 1 占用率应为 100%");
+    RequireContains(narrow, " 0%", "逻辑 CPU 2 占用率应为 0%");
+    RequireContains(narrow, "银行家：试分配不安全", "活动监视器等待原因");
     const auto waiting = RenderElement(app.OnRender(), 80, 24);
     RequireContains(waiting, "试分配不安全", "自动运行到资源等待");
     Require(waiting.find("SEND") == std::string::npos, "资源等待时不应提前显示发信");
@@ -382,6 +411,26 @@ void TestDemoDisplay() {
                 log.find("SEND 1 42") < log.find("收到消息 42") &&
                 log.find("COMPUTE 1") < log.find("EXIT 0"),
             "运行过程应按指令、处理结果和唤醒的实际顺序显示");
+}
+
+void TestThreadColumn() {
+    auto s = interface::MakeDemoState();
+    interface::ActivityMonitorView monitor;
+    auto check = [&](const std::string& count) {
+        const auto screen = RenderScreen(monitor.Render(s), 120, 40);
+        const auto x = FindLabel(screen, "线程数").first;
+        const auto y = FindLabel(screen, "producer").second;
+        Require(screen.CellAt(x, y).character == count, "活动监视器线程数错误");
+    };
+    check("1");
+    interface::ExecuteTerminalCommand(s, "thread add 1 0");
+    interface::ExecuteTerminalCommand(s, "thread add 1 0");
+    check("3");
+    interface::ExecuteTerminalCommand(s, "thread kill 1 2");
+    check("2");
+    interface::ExecuteTerminalCommand(s, "thread kill 1 3");
+    interface::ExecuteTerminalCommand(s, "thread kill 1 1");
+    check("0");
 }
 
 void TestTabClicks() {
@@ -428,6 +477,8 @@ void TestTabClicks() {
 
 interface::AppState MakeRrState(int quantum) {
     interface::AppState state;
+    // 保留原有单 CPU 实验的时间片和队列顺序断言。
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     state.running = false;
     state.timeQuantum = quantum;
     state.files->mkdir("/examples", 0);
@@ -567,7 +618,7 @@ void TestUiReadyQueueChanges() {
             "重置实验后仍残留旧就绪队列或时间片");
     for (int tick = 0; tick < 3; ++tick)
         interface::AdvanceTick(state);
-    Require(state.kernel->runningPid() == 2 && interface::FindProcess(state, 1)->cpuTime == 3,
+    Require(state.kernel->runningPid() == 4 && interface::FindProcess(state, 1)->cpuTime == 3,
             "默认程序未按真实 RR 时间片轮转");
 }
 
@@ -612,8 +663,9 @@ void TestCpuHistory() {
 void TestCpuChart() {
     interface::ActivityMonitorView monitor;
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     for (int width : {100, 150, 200}) {
-        state.cpuUsageHistory.clear();
+        state.coreHistory[0].clear();
         const auto empty = RenderScreen(monitor.Render(state), width);
         ftxui::Box chart{width, -1, 45, -1};
         for (int y = 0; y < empty.dimy(); ++y) {
@@ -628,7 +680,7 @@ void TestCpuChart() {
         Require(!chart.IsEmpty(), "空 CPU 历史没有显示网格");
         const int pointHeight = chart.y_max - chart.y_min + 1;
         for (double percent : {0.0, 50.0, 100.0}) {
-            state.cpuUsageHistory.assign(interface::kCpuWindow, percent);
+            state.coreHistory[0].assign(interface::kCpuWindow, percent);
             const auto screen = RenderScreen(monitor.Render(state), width);
             const int pointY =
                 static_cast<int>(std::lround((100.0 - percent) * pointHeight / 100.0));
@@ -647,7 +699,7 @@ void TestCpuChart() {
                 }
             }
         }
-        state.cpuUsageHistory = {50.0};
+        state.coreHistory[0] = {50.0};
         const auto single = RenderScreen(monitor.Render(state), width);
         int points = 0;
         for (int y = chart.y_min; y <= chart.y_max; ++y) {
@@ -660,7 +712,7 @@ void TestCpuChart() {
         Require(points == 1, "单个 CPU 采样点未显示");
 
         for (int pattern = 0; pattern < 3; ++pattern) {
-            state.cpuUsageHistory.clear();
+            state.coreHistory[0].clear();
             for (int index = 0; index < interface::kCpuWindow; ++index) {
                 const double t = static_cast<double>(index) / (interface::kCpuWindow - 1);
                 const double percent =
@@ -668,7 +720,7 @@ void TestCpuChart() {
                     : pattern == 1
                         ? (1.0 - t) * 100.0
                         : 20.0 + 60.0 * (1.0 - std::abs(2.0 * std::fmod(t * 2.0, 1.0) - 1.0));
-                state.cpuUsageHistory.push_back(percent);
+                state.coreHistory[0].push_back(percent);
             }
             const auto slope = RenderScreen(monitor.Render(state), width);
             int rising = 0;
@@ -720,6 +772,7 @@ int main() {
     try {
         TestDemoDisplay();
         TestTabClicks();
+        TestThreadColumn();
         TestTerminalCompletion();
         TestMonitorClicks();
         TestAutomaticSuspendDisplay();
@@ -742,14 +795,14 @@ int main() {
         interface::ActivityMonitorView monitor;
         const auto monitorText = RenderElement(monitor.Render(state));
         for (const std::string label :
-             {"CPU", "内存", "进程", "producer", "consumer", "log", "程序路径"}) {
+             {"CPU 1", "CPU 2", "内存", "进程", "producer", "consumer", "log", "程序路径"}) {
             RequireContains(monitorText, label, "活动监视器");
         }
 
         interface::FileExplorerView explorer;
         const auto explorerText = RenderElement(explorer.Render(state));
         for (const std::string label :
-             {"位置", "模拟磁盘", "examples / 7 个项目", "producer.txt", "预览 / producer.txt",
+             {"位置", "模拟磁盘", "examples / 10 个项目", "producer.txt", "预览 / producer.txt",
               "/examples/producer.txt", "[ 新建文件 ]", "64 KiB"}) {
             RequireContains(explorerText, label, "文件资源管理器");
         }
@@ -765,7 +818,8 @@ int main() {
         Require(app.OnEvent(ftxui::Event::ArrowUp), "文件列表上移未处理");
         Require(app.state().selectedFile == initialFile - 1, "文件选择未移动");
         const auto fileSelectionText = RenderElement(app.OnRender());
-        RequireContains(fileSelectionText, "预览 / fcfs_io.txt", "文件预览");
+        RequireContains(fileSelectionText, "预览 / " + interface::SelectedFile(app.state())->name,
+                        "文件预览");
 
         Require(app.OnEvent(AltDigit('3')), "Alt+3 未处理");
         SendText(app, "help");

@@ -81,3 +81,21 @@ SUMMARY state=RUNNING CPU=1 elapsed=1 remaining=2
 
 文件路径相对于运行时工作目录。文件不存在、为空或格式错误时加载失败；
 演示会报错返回，失败后的 PCB 回收留待后续实现。
+
+
+## 线程指令
+
+交互界面的 `run` 为进程建立主线程 TID 1，入口为 PC 0。所有线程共享程序，分别保存 PC、循环次数、剩余计算时间、最近读入值和等待状态。两个逻辑 CPU 在同一拍按编号顺序提交操作。
+
+| 指令 | 效果 | CPU 时间 |
+| --- | --- | --- |
+| `THREAD_CREATE 6` | 从本程序第 7 条有效指令创建用户线程，空白行不计入地址 | 1 tick |
+| `THREAD_JOIN 2` | 等待本进程的 TID 2 结束。若目标已结束，直接继续 | 1 tick |
+| `THREAD_EXIT` | 结束当前线程，唤醒等待它的线程。执行到程序末尾效果相同 | 0 tick |
+| `EXIT 0` | 结束整个进程，撤销仍在运行或等待的其他线程 | 0 tick |
+
+TID 在进程内递增。创建线程时入口越界、等待自身或等待不存在的 TID 会导致进程执行错误。资源仍按 PID 登记，同一进程同时只能有一笔未决的资源申请。
+
+在 [threads.txt](../examples/threads.txt) 中，主线程连续执行两次 `THREAD_CREATE 6`。两个子线程各从 `COMPUTE 60` 开始，分别执行 60 tick 后退出。主线程计算 30 tick 后，用两次 `THREAD_JOIN` 等待它们，最后执行 `EXIT 0`。三个线程合计消耗 154 个 CPU tick。两个逻辑 CPU 可以在同一个模拟 tick 内各执行 1 个 CPU tick。
+
+控制台的 `thread add <PID> <入口地址>` 也可以创建线程。`thread yield <PID> <TID>` 让正在运行的线程让出执行权，`thread kill <PID> <TID>` 撤销指定线程。最后一个线程结束时回收进程资源，`thread list <PID>` 可在移除进程前回看已结束线程。

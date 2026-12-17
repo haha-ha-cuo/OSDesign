@@ -17,7 +17,7 @@ void CLOCK::advanceClock(Core& core) {
     std::this_thread::sleep_until(nextTick);
     tick(1);
     if (!Core::blockedProcesses.empty()) {
-        PCB* blocked = Core::blockedProcesses.front();
+        auto* blocked = Core::blockedProcesses.front();
         core.processBlocked();
         std::cout << "[t=" << t << " PID=" << blocked->pid
                   << "] IO_SERVICE remaining=" << blocked->ioRemainingTicks << '\n';

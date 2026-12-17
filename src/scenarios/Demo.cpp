@@ -134,7 +134,7 @@ int runDemo(bool producerConsumer) {
             continue;
         }
         Core::Semaphore* semaphore = nullptr;
-        PCB* waiter = nullptr;
+        ExecutionContext* waiter = nullptr;
         const std::array semaphoreNames{"mutex", "full", "empty"};
         if (instruction.type == Instruction::P || instruction.type == Instruction::V) {
             const std::array semaphores{&cpu.mutex, &cpu.full, &cpu.empty};

@@ -127,15 +127,6 @@
         <mxCell id="deadlock-depends" value="" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;endSize=7;strokeWidth=1.5;fontFamily=Arial;fontSize=14;strokeColor=#000000;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;exitDx=0;exitDy=0;entryDx=0;entryDy=0;dashed=1;dashPattern=5 4;" edge="1" parent="1" source="deadlock" target="deadlock-base">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="thread" value="&lt;div style=&quot;font-size:16px;font-weight:bold;&quot;&gt;线程机制&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;spacing=0;spacingLeft=4;spacingRight=4;spacingTop=4;spacingBottom=4;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="656" y="737" width="133" height="86" as="geometry" />
-        </mxCell>
-        <mxCell id="thread-base" value="&lt;div style=&quot;font-size:16px;font-weight:bold;&quot;&gt;进程归属、线程上下文、就绪线程队列&lt;/div&gt;&lt;div style=&quot;margin-top:7px;&quot;&gt;进程获得 CPU 后，由用户级调度选择线程&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=12;spacingRight=12;spacingTop=12;spacingBottom=12;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;" vertex="1" parent="1">
-          <mxGeometry x="823" y="737" width="409" height="86" as="geometry" />
-        </mxCell>
-        <mxCell id="thread-depends" value="" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;endSize=7;strokeWidth=1.5;fontFamily=Arial;fontSize=14;strokeColor=#000000;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;exitDx=0;exitDy=0;entryDx=0;entryDy=0;dashed=1;dashPattern=5 4;" edge="1" parent="1" source="thread" target="thread-base">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
         <mxCell id="minimum" value="" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=16;spacingRight=16;spacingTop=16;spacingBottom=16;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" vertex="1" parent="1">
           <mxGeometry x="48" y="868" width="1184" height="156" as="geometry" />
         </mxCell>
@@ -302,7 +293,7 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="storage-thread" name="内存、外存与线程">
+  <diagram id="storage" name="内存与外存">
     <mxGraphModel grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1280" pageHeight="759" math="0" shadow="0" background="#FFFFFF">
       <root>
         <mxCell id="0" />
@@ -310,20 +301,17 @@
         <mxCell id="canvas" value="" style="fillColor=#FFFFFF;strokeColor=none;movable=0;resizable=0;selectable=0;connectable=0;" vertex="1" parent="1">
           <mxGeometry x="0" y="0" width="1280" height="759" as="geometry" />
         </mxCell>
-        <mxCell id="title" value="内存管理、外存访问与线程机制" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=34;fontColor=#000000;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="title" value="内存管理与外存访问" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=34;fontColor=#000000;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="48" y="30" width="1184" height="48" as="geometry" />
         </mxCell>
         <mxCell id="subtitle" value="模块功能来自 README。图中的数据结构和模块协作用于说明接入设计。" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=17;fontColor=#000000;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="49" y="86" width="1182" height="29" as="geometry" />
         </mxCell>
         <mxCell id="memory" value="&lt;div style=&quot;font-size:21px;font-weight:bold;&quot;&gt;内存管理&lt;/div&gt;&lt;div style=&quot;margin-top:5px;&quot;&gt;规划&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;内存分配与回收&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;维护可用空间，为进程分配空间并在释放后回收。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;首次适应与最佳适应&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;首次适应选第一个够用的空闲块，最佳适应选最小的可用空闲块。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;分页与分段&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;模拟逻辑地址到物理位置的映射。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;换入与换出&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;依靠模拟磁盘的块读写，将进程数据换出或换回内存。&lt;/div&gt;&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=0;spacingLeft=18;spacingRight=18;spacingTop=18;spacingBottom=18;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="48" y="137" width="378" height="362" as="geometry" />
+          <mxGeometry x="48" y="137" width="580" height="362" as="geometry" />
         </mxCell>
         <mxCell id="disk" value="&lt;div style=&quot;font-size:21px;font-weight:bold;&quot;&gt;外存访问&lt;/div&gt;&lt;div style=&quot;margin-top:5px;&quot;&gt;规划&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;模拟磁盘&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;提供模拟磁盘空间和块读写。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;模拟文件系统&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;在模拟磁盘上管理文件标识、内容及所占空间。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;文件操作&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;创建、读取、写入、删除文件。&lt;/div&gt;&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=0;spacingLeft=18;spacingRight=18;spacingTop=18;spacingBottom=18;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="451" y="137" width="378" height="362" as="geometry" />
-        </mxCell>
-        <mxCell id="thread" value="&lt;div style=&quot;font-size:21px;font-weight:bold;&quot;&gt;线程机制&lt;/div&gt;&lt;div style=&quot;margin-top:5px;&quot;&gt;规划中的用户级线程&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;创建&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;在进程内建立线程并登记线程状态。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;调度&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;从就绪线程中选择执行者并切换线程上下文。&lt;/div&gt;&lt;/div&gt;&lt;div style=&quot;margin-top:15px;&quot;&gt;&lt;div style=&quot;font-weight:bold;font-size:16px;&quot;&gt;撤销&lt;/div&gt;&lt;div style=&quot;margin-top:4px;line-height:1.42;&quot;&gt;终止线程并回收该线程的执行上下文。&lt;/div&gt;&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=0;spacingLeft=18;spacingRight=18;spacingTop=18;spacingBottom=18;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="854" y="137" width="378" height="362" as="geometry" />
+          <mxGeometry x="652" y="137" width="580" height="362" as="geometry" />
         </mxCell>
         <mxCell id="integration" value="" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=16;spacingRight=16;spacingTop=16;spacingBottom=16;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" vertex="1" parent="1">
           <mxGeometry x="48" y="526" width="1184" height="184" as="geometry" />
@@ -332,13 +320,10 @@
           <mxGeometry x="65" y="535" width="1150" height="25" as="geometry" />
         </mxCell>
         <mxCell id="memory-pcb" value="&lt;div style=&quot;font-size:16px;font-weight:bold;&quot;&gt;内存管理 → PCB&lt;/div&gt;&lt;div style=&quot;margin-top:7px;&quot;&gt;已有内存起始地址、大小、页表、换出标记。&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=12;spacingRight=12;spacingTop=12;spacingBottom=12;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="72" y="581" width="374" height="92" as="geometry" />
+          <mxGeometry x="72" y="581" width="556" height="92" as="geometry" />
         </mxCell>
         <mxCell id="disk-pcb" value="&lt;div style=&quot;font-size:16px;font-weight:bold;&quot;&gt;外存访问 → PCB&lt;/div&gt;&lt;div style=&quot;margin-top:7px;&quot;&gt;已有打开文件名记录，可在接入时维护。&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=12;spacingRight=12;spacingTop=12;spacingBottom=12;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="453" y="581" width="374" height="92" as="geometry" />
-        </mxCell>
-        <mxCell id="thread-scheduler" value="&lt;div style=&quot;font-size:16px;font-weight:bold;&quot;&gt;线程机制 → 调度&lt;/div&gt;&lt;div style=&quot;margin-top:7px;&quot;&gt;进程获得模拟 CPU 后，可由用户级调度器选择该进程内的就绪线程。&lt;/div&gt;" style="rounded=0;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacing=0;spacingLeft=12;spacingRight=12;spacingTop=12;spacingBottom=12;fontFamily=Arial;fontSize=15;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;dashed=1;dashPattern=5 4;" vertex="1" parent="1">
-          <mxGeometry x="834" y="581" width="374" height="92" as="geometry" />
+          <mxGeometry x="652" y="581" width="556" height="92" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

@@ -85,8 +85,6 @@ void TestFilesAndEditor() {
     Require(CreateFile(state, "/examples", "indexed.txt", false, error), error);
     Command(state, "disk sstf 50 10 60 20");
     LastContains(state, "order=[60, 20, 10] distance=60");
-    Command(state, "help thread");
-    LastContains(state, "不支持 I/O");
     Require(!DeleteFile(state, "/examples", error), "非空目录被 UI 强行删除");
     Require(CreateFile(state, "/", "empty", true, error) && DeleteFile(state, "/empty", error),
             error);
@@ -103,39 +101,6 @@ void TestFilesAndEditor() {
     Require(app.state().diskUsedBlocks ==
                 (FileSystem::BLOCK_COUNT - app.state().files->freeBlocks()),
             "写失败后磁盘统计没有同步");
-}
-
-void TestThreads() {
-    AppState state;
-    state.timeQuantum = 2;
-    Program(state, "/examples/thread.txt", "COMPUTE 4\nEXIT 0");
-    Command(state, "thread start /examples/thread.txt");
-    LastContains(state, "PID=1");
-    Command(state, "thread add 1 /examples/thread.txt");
-    LastContains(state, "TID=2");
-    const int normal = Process(state, "/examples/thread.txt");
-    for (int i = 0; i < 25; ++i)
-        AdvanceTick(state);
-    const auto* process = FindProcess(state, 1);
-    Require(process->threads.size() == 2 && process->cpuTime == 8 && process->state == "结束" &&
-                process->threads[0].cpuTime == 4 && process->threads[1].cpuTime == 4 &&
-                state.memoryUsedUnits == 0,
-            "用户线程调度、真实 CPU 时间或退出回收没有同步到 UI");
-    Require(FindProcess(state, normal)->cpuTime == 4, "线程调度污染了其他进程");
-
-    auto other = TwoProcesses();
-    Command(other, "thread start /examples/cpu.txt");
-    AdvanceTick(other);
-    const int running = other.kernel->runningPid();
-    Command(other, "thread kill 3 1");
-    Require(other.kernel->runningPid() == running && FindProcess(other, 3)->state == "结束" &&
-                other.memoryUsedUnits == 2,
-            "撤销非运行进程最后一个线程破坏了当前 CPU");
-    Program(other, "/examples/io.txt", "IO 2\nEXIT 0");
-    Command(other, "thread start /examples/io.txt");
-    Require(other.terminalLines.back().error && other.processes.size() == 3 &&
-                other.memoryUsedUnits == 2,
-            "不支持的线程指令未拒绝或失败后泄漏 PCB");
 }
 
 void TestIpcAndResources() {
@@ -370,14 +335,13 @@ void TestMemoryAndReset() {
 int main() {
     try {
         TestFilesAndEditor();
-        TestThreads();
         TestIpcAndResources();
         TestModuleDemos();
         TestSystemDemo();
         TestExternalWakeup();
         TestDemandMemoryCommands();
         TestMemoryAndReset();
-        std::cout << "UI 文件、线程、IPC、资源和内存模块接入测试通过\n";
+        std::cout << "UI 文件、IPC、资源和内存模块接入测试通过\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

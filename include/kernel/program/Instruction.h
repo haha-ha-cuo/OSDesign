@@ -20,7 +20,10 @@ public:
         REQUEST,
         RELEASE,
         SEND,
-        RECV
+        RECV,
+        ThreadCreate,
+        ThreadJoin,
+        ThreadExit
     };
 
     InstructionType type;

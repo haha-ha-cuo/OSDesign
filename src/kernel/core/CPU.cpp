@@ -18,8 +18,8 @@ std::array<Core::Semaphore*, CPU::semaphoreCount> CPU::semaphores() {
     return {&mutex, &full, &empty};
 }
 
-void CPU::consumeGrant(int index) {
-    auto owner = grants_.find(pcb);
+void CPU::consumeGrant(ExecutionContext* task, int index) {
+    auto owner = grants_.find(task);
     if (index == Core::MUTEX) {
         // V 仍允许由另一个进程发出，这时注销被归还的锁许可。
         if (owner == grants_.end() || owner->second[index] == 0) {
@@ -33,7 +33,7 @@ void CPU::consumeGrant(int index) {
     if (owner != grants_.end() && owner->second[index] > 0) --owner->second[index];
 }
 
-void CPU::postSemaphore(PCB* process, int index) {
+void CPU::postSemaphore(ExecutionContext* process, int index) {
     auto* semaphore = semaphores()[index];
     auto* waiter = semaphore->PCBlist.empty() ? nullptr : semaphore->PCBlist.front();
     Core::signal(process, semaphore);
@@ -41,7 +41,7 @@ void CPU::postSemaphore(PCB* process, int index) {
     if (waiter) ++grants_.at(waiter)[index];
 }
 
-void CPU::releaseProcessSemaphores(PCB* process, bool interrupted) {
+void CPU::releaseProcessSemaphores(ExecutionContext* process, bool interrupted) {
     for (auto* semaphore : semaphores()) {
         const auto removed = std::erase(semaphore->PCBlist, process);
         semaphore->value += static_cast<int>(removed);
@@ -56,7 +56,12 @@ void CPU::releaseProcessSemaphores(PCB* process, bool interrupted) {
 }
 
 CPU::State CPU::execute(Instruction instruction, Core* core) {
-    if (pcb == nullptr || pcb->state != PCB::RUNNING) {
+    return pcb ? executeThread(*pcb, instruction, core) : ERROR;
+}
+
+CPU::State CPU::executeThread(ExecutionContext& context, Instruction instruction, Core* core) {
+    auto* task = &context;
+    if (task->state != PCB::RUNNING) {
         return ERROR;
     }
 
@@ -65,52 +70,52 @@ CPU::State CPU::execute(Instruction instruction, Core* core) {
             if (instruction.argument <= 0) {
                 return ERROR;
             }
-            if (pcb->instructionRemainingTicks == 0) {
-                pcb->instructionRemainingTicks = instruction.argument;
+            if (task->instructionRemainingTicks == 0) {
+                task->instructionRemainingTicks = instruction.argument;
             }
-            --pcb->instructionRemainingTicks;
-            ++pcb->CPUTime;
-            if (pcb->instructionRemainingTicks == 0) {
-                ++pcb->programCounter;
+            --task->instructionRemainingTicks;
+            ++task->CPUTime;
+            if (task->instructionRemainingTicks == 0) {
+                ++task->programCounter;
             }
             return CONTINUE;
 
         case Instruction::IO:
         case Instruction::READ:
-            if (instruction.argument <= 0 || pcb->instructionRemainingTicks != 0) {
+            if (instruction.argument <= 0 || task->instructionRemainingTicks != 0) {
                 return ERROR;
             }
-            pcb->ioRemainingTicks = instruction.argument;
-            ++pcb->programCounter;
-            pcb->state = PCB::BLOCK;
-            pcb->IOtag = true;
-            Core::blockedProcesses.push(pcb);
+            task->ioRemainingTicks = instruction.argument;
+            ++task->programCounter;
+            task->state = PCB::BLOCK;
+            task->IOtag = true;
+            Core::blockedProcesses.push(task);
             return IO;
 
         case Instruction::Yield:
-            if (instruction.argument != 0 || pcb->instructionRemainingTicks != 0) {
+            if (instruction.argument != 0 || task->instructionRemainingTicks != 0) {
                 return ERROR;
             }
-            ++pcb->programCounter;
-            pcb->state = PCB::READY;
+            ++task->programCounter;
+            task->state = PCB::READY;
             return YIELDED;
 
         case Instruction::Exit:
-            if (pcb->instructionRemainingTicks != 0) {
+            if (task->instructionRemainingTicks != 0) {
                 return ERROR;
             }
-            pcb->exitCode = instruction.argument;
-            ++pcb->programCounter;
-            pcb->state = PCB::END;
+            task->exitCode = instruction.argument;
+            ++task->programCounter;
+            task->state = PCB::END;
             return END;
 
         case Instruction::ACCESS:
             if (!Dram::validSharedIndex(instruction.argument)) {
                 return ERROR;
             }
-            pcb->lastReadValue = Dram::buffer[instruction.argument];
-            ++pcb->CPUTime;
-            ++pcb->programCounter;
+            task->lastReadValue = Dram::buffer[instruction.argument];
+            ++task->CPUTime;
+            ++task->programCounter;
             return CONTINUE;
 
         case Instruction::WRITE:
@@ -118,28 +123,28 @@ CPU::State CPU::execute(Instruction instruction, Core* core) {
                 return ERROR;
             }
             Dram::buffer[instruction.argument] = instruction.value;
-            ++pcb->CPUTime;
-            ++pcb->programCounter;
+            ++task->CPUTime;
+            ++task->programCounter;
             return CONTINUE;
 
         case Instruction::JUMP:
         case Instruction::LOOP: {
-            if (pcb->process == nullptr || pcb->instructionRemainingTicks != 0 ||
+            if (task->process == nullptr || task->instructionRemainingTicks != 0 ||
                 instruction.argument < 0 ||
-                static_cast<std::size_t>(instruction.argument) >= pcb->process->programs.size()) {
+                static_cast<std::size_t>(instruction.argument) >= task->process->programs.size()) {
                 return ERROR;
             }
             auto nextPC = static_cast<std::size_t>(instruction.argument);
             if (instruction.type == Instruction::LOOP) {
                 if (instruction.value <= 0) return ERROR;
-                auto& completed = pcb->loopCounts[pcb->programCounter];
+                auto& completed = task->loopCounts[task->programCounter];
                 if (++completed == instruction.value) {
                     completed = 0;
-                    nextPC = pcb->programCounter + 1;
+                    nextPC = task->programCounter + 1;
                 }
             }
-            pcb->programCounter = nextPC;
-            ++pcb->CPUTime;
+            task->programCounter = nextPC;
+            ++task->CPUTime;
             return CONTINUE;
         }
 
@@ -149,29 +154,29 @@ CPU::State CPU::execute(Instruction instruction, Core* core) {
             auto& resources = *core->resources;
             const std::array amount{instruction.argument};
             if (instruction.type == Instruction::REQUEST) {
-                const auto result = resources.request(pcb->pid, amount);
+                const auto result = resources.request(task->pid, amount);
                 if (result == ResourceManager::RequestResult::Rejected) return ERROR;
                 if (result == ResourceManager::RequestResult::Waiting) {
-                    pcb->wait =
+                    task->wait =
                         resources.hasAvailable(amount) ? PCB::Wait::Unsafe : PCB::Wait::Resource;
                 }
             } else {
-                const auto granted = resources.release(pcb->pid, amount);
+                const auto granted = resources.release(task->pid, amount);
                 if (!granted) return ERROR;
                 core->wakeGranted(*granted);
             }
             break;
         }
         case Instruction::SEND:
-            if (!core || !core->sendMessage(pcb->pid, instruction.argument, instruction.value))
+            if (!core || !core->sendMessage(task->pid, instruction.argument, instruction.value))
                 return ERROR;
             break;
         case Instruction::RECV: {
             if (!core) return ERROR;
-            const auto message = core->ipc.receive(pcb->pid);
-            if (message.status == IpcManager::Status::WouldBlock) pcb->wait = PCB::Wait::Message;
+            const auto message = core->ipc.receive(task->pid);
+            if (message.status == IpcManager::Status::WouldBlock) task->wait = PCB::Wait::Message;
             else if (message.value)
-                pcb->lastReadValue = message.value->value;
+                task->lastReadValue = message.value->value;
             else
                 return ERROR;
             break;
@@ -179,29 +184,30 @@ CPU::State CPU::execute(Instruction instruction, Core* core) {
         case Instruction::P:
         case Instruction::V: {
             const int index = instruction.argument;
-            if (index < Core::MUTEX || index > Core::EMPTY || pcb->instructionRemainingTicks != 0) {
+            if (index < Core::MUTEX || index > Core::EMPTY ||
+                task->instructionRemainingTicks != 0) {
                 return ERROR;
             }
             if (instruction.type == Instruction::P) {
-                auto& grants = grants_[pcb];
-                Core::wait(pcb, semaphores()[index]);
-                if (pcb->state != PCB::BLOCK) ++grants[index];
+                auto& grants = grants_[task];
+                Core::wait(task, semaphores()[index]);
+                if (task->state != PCB::BLOCK) ++grants[index];
             } else {
-                consumeGrant(index);
-                postSemaphore(pcb, index);
+                consumeGrant(task, index);
+                postSemaphore(task, index);
             }
             // P 阻塞后已取得等待资格，唤醒时必须从下一条指令继续。
-            ++pcb->programCounter;
-            ++pcb->CPUTime;
-            return pcb->state == PCB::BLOCK ? BLOCKED : CONTINUE;
+            ++task->programCounter;
+            ++task->CPUTime;
+            return task->state == PCB::BLOCK ? BLOCKED : CONTINUE;
         }
 
         default: return ERROR;
     }
     // REQUEST 和 RECV 的等待结果由内核直接交付，唤醒后不重复执行。
-    ++pcb->CPUTime;
-    ++pcb->programCounter;
-    if (pcb->wait == PCB::Wait::None) return CONTINUE;
-    pcb->state = PCB::BLOCK;
+    ++task->CPUTime;
+    ++task->programCounter;
+    if (task->wait == PCB::Wait::None) return CONTINUE;
+    task->state = PCB::BLOCK;
     return BLOCKED;
 }

@@ -22,7 +22,7 @@ set(OSDESIGN_SOURCES
         src/kernel/process/Dispatcher.cpp
         src/kernel/process/FCB.cpp
         src/kernel/process/Process.cpp
-        src/kernel/process/UserThread.cpp
+        src/kernel/process/ThreadScheduler.cpp
         src/kernel/program/Instruction.cpp
         include/kernel/fs/FileSystem.h
         src/kernel/disk/Disk.cpp
@@ -72,7 +72,7 @@ target_compile_definitions(OSDesign PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests UserThreadTests DiskTests)
+    foreach(test_name IN ITEMS InstructionTests CPUTests CoreTests FileSystemTests DiskTests)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
         target_link_libraries(${test_name} PRIVATE osdesign_kernel)
@@ -93,6 +93,10 @@ if(BUILD_TESTING)
     add_executable(KernelSessionTests tests/KernelSessionTests.cpp)
     target_link_libraries(KernelSessionTests PRIVATE osdesign_interface)
     add_test(NAME KernelSessionTests COMMAND KernelSessionTests)
+
+    add_executable(ThreadSchedulerTests tests/ThreadSchedulerTests.cpp)
+    target_link_libraries(ThreadSchedulerTests PRIVATE osdesign_interface)
+    add_test(NAME ThreadSchedulerTests COMMAND ThreadSchedulerTests)
 
     add_executable(UiModuleTests tests/UiModuleTests.cpp)
     target_link_libraries(UiModuleTests PRIVATE osdesign_interface)

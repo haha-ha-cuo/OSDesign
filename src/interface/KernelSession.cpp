@@ -15,15 +15,16 @@ public:
 
 private:
     void Swap() {
-        std::swap(session_.ready_, Dispatcher::processes);
+        std::swap(saved_, Dispatcher::processes);
         std::swap(session_.blocked_, Core::blockedProcesses);
         std::swap(session_.tick_, CLOCK::t);
         std::swap_ranges(session_.buffer_.begin(), session_.buffer_.end(), Dram::buffer);
     }
+    std::queue<Process> saved_;
     KernelSession& session_;
 };
 
-KernelSession::KernelSession() {
+KernelSession::KernelSession(bool singleCpu) : scheduler_(singleCpu) {
     cpu_.empty.value = 2;
 }
 
@@ -40,6 +41,14 @@ int KernelSession::Create(const std::string& name, const std::string& path,
         error = "程序指令解析失败";
         return 0;
     }
+    // 内存不足时，按内核线程的排队顺序为原有换出算法提供进程候选。
+    for (int pid : readyPids()) {
+        auto* candidate = entries_.at(pid).process.pcb;
+        if (candidate->state != PCB::READY) continue;
+        Process slot;
+        slot.pcb = candidate;
+        Dispatcher::processes.push(std::move(slot));
+    }
     std::vector<PCB*> swapCandidates;
     for (const auto& [pid, entry] : entries_) {
         auto* candidate = entry.process.pcb;
@@ -54,6 +63,7 @@ int KernelSession::Create(const std::string& name, const std::string& path,
         if (candidate->state == PCB::BLOCK_SUSPENDED)
             Record(candidate->pid, "主存不足，自动换出：BLOCK → BLOCK_SUSPENDED");
     }
+    SyncThreads();
     if (result != Core::SUCCESS) {
         error = "创建失败：PCB、主存或交换区不足";
         return 0;
@@ -64,7 +74,7 @@ int KernelSession::Create(const std::string& name, const std::string& path,
     entry.process.pcb = pcb;
     pcb->process = &entry.process;
     pcb->name = name.empty() ? "process_" + std::to_string(pcb->pid) : name;
-    core_.setProcessReady(pcb);
+    scheduler_.create(*pcb, 0);
     for (const auto& part : core_.dram.memoryPartitions()) {
         if (part.pid != pcb->pid) continue;
         Record(pcb->pid,
@@ -77,19 +87,15 @@ int KernelSession::Create(const std::string& name, const std::string& path,
 
 bool KernelSession::SendMessage(int sender, int recipient, int value) {
     Scope scope(*this);
-    return core_.sendMessage(sender, recipient, value);
+    const bool sent = core_.sendMessage(sender, recipient, value);
+    SyncThreads();
+    return sent;
 }
 
 void KernelSession::WakeGranted(std::span<const int> granted) {
     Scope scope(*this);
     core_.wakeGranted(granted);
-}
-
-void KernelSession::Dispatch() {
-    if (cpu_.pcb || Dispatcher::processes.empty()) return;
-    cpu_.contextShifter();
-    core_.sliceUsed = 0;
-    Record(cpu_.pcb->pid, "READY → RUNNING；已调度");
+    SyncThreads();
 }
 
 void KernelSession::ReleaseMemory(PCB* pcb, std::string action) {
@@ -99,198 +105,239 @@ void KernelSession::ReleaseMemory(PCB* pcb, std::string action) {
            std::move(action));
 }
 
-void KernelSession::Finish(PCB* pcb, bool error) {
-    pcb->state = PCB::END;
-    if (error) pcb->exitCode = -1;
-    cpu_.releaseProcessSemaphores(pcb, error);
-    ReleaseMemory(pcb, error ? "执行错误" : "EXIT " + std::to_string(pcb->exitCode));
-    if (cpu_.pcb == pcb) {
-        cpu_.pcb = nullptr;
-        core_.sliceUsed = 0;
+void KernelSession::SyncThreads() {
+    for (auto& [pid, entry] : entries_)
+        scheduler_.sync(*entry.process.pcb);
+}
+
+void KernelSession::Dispatch(bool sequential) {
+    scheduler_.dispatch(sequential);
+    for (int i = 0; i < cpuCount(); ++i) {
+        auto* t = scheduler_.current(i);
+        if (!t) continue;
+        scheduler_.sync(*t->process->pcb);
     }
 }
 
-int KernelSession::Step(bool roundRobin, int quantum) {
-    Scope scope(*this);
-    core_.timeQuantum = quantum;
-    Dispatch();
-    // 与命令行演示保持一致：IO、YIELD、EXIT 不消耗 CPU tick。
-    while (cpu_.pcb) {
-        auto* pcb = cpu_.pcb;
-        if (entries_.at(pcb->pid).threads) break;
-        if (pcb->programCounter >= pcb->process->programs.size()) {
-            cpu_.execute({Instruction::Exit, 0});
-            Finish(pcb, false);
-            Dispatch();
-            continue;
-        }
-        const auto instruction = pcb->process->programs[pcb->programCounter];
-        if (instruction.type != Instruction::IO && instruction.type != Instruction::READ &&
-            instruction.type != Instruction::Yield && instruction.type != Instruction::Exit)
-            break;
-        const auto result = cpu_.execute(instruction);
-        if (result == CPU::END || result == CPU::ERROR) {
-            Finish(pcb, result == CPU::ERROR);
-        } else {
-            if (result == CPU::YIELDED) core_.setProcessReady(pcb);
-            Record(pcb->pid, result == CPU::IO ? "RUNNING → BLOCK；等待 I/O" : "YIELD → READY");
-            cpu_.pcb = nullptr;
-            core_.sliceUsed = 0;
-        }
-        Dispatch();
-    }
-    CLOCK::tick(1);
-    PCB* waiting = Core::blockedProcesses.empty() ? nullptr : Core::blockedProcesses.front();
-    core_.processBlocked();
-    if (waiting && waiting->state == PCB::READY) Record(waiting->pid, "I/O 完成 → READY");
-    if (waiting && waiting->state == PCB::READY_SUSPENDED)
-        Record(waiting->pid, "I/O 完成 → READY_SUSPENDED；等待换入");
-    int busyPid = 0;
-    if (cpu_.pcb) {
-        auto* pcb = cpu_.pcb;
-        const int previousCpuTime = pcb->CPUTime;
-        CPU::State result = CPU::CONTINUE;
-        if (auto& scheduler = entries_.at(pcb->pid).threads; scheduler) {
-            if (!scheduler->step(cpu_)) Record(pcb->pid, "线程执行失败，已由线程调度器撤销");
-            if (pcb->state == PCB::END) result = CPU::END;
-        } else {
-            const auto instruction = pcb->process->programs[pcb->programCounter];
-            PCB* semaphoreWaiter = nullptr;
-            if (instruction.type == Instruction::V) {
-                Core::Semaphore* semaphores[] = {&cpu_.mutex, &cpu_.full, &cpu_.empty};
-                const auto& queue = semaphores[instruction.argument]->PCBlist;
-                if (!queue.empty()) semaphoreWaiter = queue.front();
-            }
-            result = cpu_.execute(instruction, &core_);
-            const auto arg = std::to_string(instruction.argument);
-            if (instruction.type == Instruction::COMPUTE && pcb->instructionRemainingTicks == 0) {
-                Record(pcb->pid, "计算完成", "COMPUTE " + arg);
-            } else if (instruction.type == Instruction::REQUEST) {
-                std::string outcome;
-                if (result == CPU::ERROR) outcome = "拒绝，检查资源登记与最大需求";
-                else if (pcb->wait == PCB::Wait::Unsafe)
-                    outcome = "试分配不安全，阻塞等待";
-                else if (pcb->wait == PCB::Wait::Resource)
-                    outcome = "可用资源不足，阻塞等待";
-                else
-                    outcome = "获批，持有 " +
-                              std::to_string(core_.resources->table().at(pcb->pid).allocation[0]) +
-                              " 份";
-                Record(pcb->pid, std::move(outcome), "REQUEST " + arg);
-            } else if (instruction.type == Instruction::RELEASE) {
-                Record(pcb->pid, result == CPU::ERROR ? "释放失败" : "归还 " + arg + " 份资源",
-                       "RELEASE " + arg);
-            } else if (instruction.type == Instruction::SEND) {
-                Record(pcb->pid, result == CPU::ERROR ? "发送失败" : "消息已送达 P" + arg,
-                       "SEND " + arg + " " + std::to_string(instruction.value));
-            } else if (instruction.type == Instruction::RECV) {
-                if (result == CPU::BLOCKED) Record(pcb->pid, "邮箱为空，阻塞等待", "RECV");
-                else if (result == CPU::CONTINUE)
-                    Record(pcb->pid, "收到消息 " + std::to_string(pcb->lastReadValue), "RECV");
-            }
-            if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY)
-                Record(semaphoreWaiter->pid, "V 唤醒 → READY");
-            if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY_SUSPENDED)
-                Record(semaphoreWaiter->pid, "V 唤醒 → READY_SUSPENDED；等待换入");
-        }
-        if (pcb->CPUTime > previousCpuTime) busyPid = pcb->pid;
-        if (result == CPU::ERROR || result == CPU::END) {
-            Finish(pcb, result == CPU::ERROR);
-        } else if (result == CPU::BLOCKED) {
-            if (pcb->wait == PCB::Wait::None) Record(pcb->pid, "P → BLOCK；等待信号量");
-            cpu_.pcb = nullptr;
-            core_.sliceUsed = 0;
-        } else if (roundRobin && busyPid != 0) {
-            core_.RR(&cpu_);
-            if (!cpu_.pcb) {
-                Record(pcb->pid, "RUNNING → READY；RR 时间片用完，抢占并移至就绪队尾");
-                core_.sliceUsed = 0;
-            }
-        }
-    }
-    Dispatch();
-    return busyPid;
+int KernelSession::cpuFor(const TCB& t) const {
+    for (int i = 0; i < cpuCount(); ++i)
+        if (scheduler_.current(i) == &t) return i + 1;
+    return 0;
 }
 
-template <typename T, typename Predicate>
-void EraseQueue(std::queue<T>& queue, Predicate predicate) {
-    std::queue<T> kept;
-    while (!queue.empty()) {
-        if (!predicate(queue.front())) kept.push(queue.front());
-        queue.pop();
-    }
-    queue.swap(kept);
-}
-
-int KernelSession::CreateThreadProcess(const std::string& name, const std::string& path,
-                                       const std::string& source, std::string& error) {
-    const int pid = Create(name, path, source, error);
-    if (!pid) return 0;
-    auto& entry = entries_.at(pid);
-    entry.threads = std::make_unique<UserThreadScheduler>(entry.process.pcb);
-    if (AddThread(pid, name, source, error) < 0) {
-        Remove(pid);
-        return 0;
-    }
-    return pid;
-}
-
-int KernelSession::AddThread(int pid, const std::string& name, const std::string& source,
-                             std::string& error) {
+int KernelSession::AddThread(int pid, int address) {
     auto it = entries_.find(pid);
-    if (it == entries_.end() || !it->second.threads) {
-        error = "不是线程进程；请先使用 thread start <程序>";
-        return -1;
+    if (it == entries_.end() || it->second.process.pcb->state == PCB::END) return -1;
+    return scheduler_.create(*it->second.process.pcb, address);
+}
+
+bool KernelSession::YieldThread(int pid, int tid) {
+    auto it = entries_.find(pid);
+    if (it == entries_.end()) return false;
+    auto& threads = it->second.process.pcb->threads;
+    auto t = threads.find(tid);
+    if (t == threads.end() || t->second.state != PCB::RUNNING) return false;
+    scheduler_.yield(t->second);
+    return true;
+}
+
+void KernelSession::EndThread(TCB& t, bool killed) {
+    if (t.IOtag) {
+        auto& queue = Core::blockedProcesses;
+        for (auto n = queue.size(); n > 0; --n) {
+            auto* waiter = queue.front();
+            queue.pop();
+            if (waiter != &t) queue.push(waiter);
+        }
     }
-    Process program;
-    std::istringstream input(source);
-    if (core_.loadProgram(&program, input) != Core::SUCCESS) {
-        error = "线程程序解析失败";
-        return -1;
-    }
-    const int tid = it->second.threads->create(name, std::move(program.programs));
-    if (tid < 0) error = "线程创建失败：进程已结束、线程已满或含不支持的 I/O、P/V、资源或邮箱指令";
-    return tid;
+    if ((t.wait == PCB::Wait::Resource || t.wait == PCB::Wait::Unsafe) && core_.resources)
+        core_.resources->cancelRequest(t.pid);
+    cpu_.releaseProcessSemaphores(&t, killed);
+    t.state = PCB::END;
+    t.killed = killed;
+    t.wait = PCB::Wait::None;
+    t.joinTarget = 0;
+    t.IOtag = false;
+    t.ioRemainingTicks = 0;
 }
 
 bool KernelSession::KillThread(int pid, int tid) {
     auto it = entries_.find(pid);
-    if (it == entries_.end() || !it->second.threads) return false;
+    if (it == entries_.end()) return false;
     Scope scope(*this);
-    auto& entry = it->second;
-    if (!entry.threads->kill(tid)) return false;
-    if (entry.process.pcb->state == PCB::END) {
-        EraseQueue(Dispatcher::processes,
-                   [&](const Process& process) { return process.pcb == entry.process.pcb; });
-        Finish(entry.process.pcb, false);
-    }
+    auto* pcb = it->second.process.pcb;
+    auto t = pcb->threads.find(tid);
+    if (t == pcb->threads.end() || t->second.state == PCB::END) return false;
+    EndThread(t->second, true);
+    scheduler_.sync(*pcb);
+    if (pcb->state == PCB::END) ReleaseMemory(pcb, "最后一个线程被撤销");
+    SyncThreads();
     return true;
 }
 
-bool KernelSession::YieldThread(int pid) {
-    auto it = entries_.find(pid);
-    if (it == entries_.end() || !it->second.threads || it->second.threads->finished()) return false;
-    it->second.threads->yield();
-    return true;
+void KernelSession::Finish(PCB* pcb, bool error) {
+    if (error) pcb->exitCode = -1;
+    for (auto& [tid, t] : pcb->threads)
+        if (t.state != PCB::END) EndThread(t, true);
+    scheduler_.sync(*pcb);
+    ReleaseMemory(pcb, error ? "执行错误" : "EXIT " + std::to_string(pcb->exitCode));
+    SyncThreads();
 }
 
 void KernelSession::Remove(int pid) {
     Scope scope(*this);
     auto* pcb = entries_.at(pid).process.pcb;
-    EraseQueue(Dispatcher::processes, [pcb](const Process& p) { return p.pcb == pcb; });
-    EraseQueue(Core::blockedProcesses, [pcb](PCB* p) { return p == pcb; });
-    if (pcb->state != PCB::END) {
-        pcb->state = PCB::END;
-        cpu_.releaseProcessSemaphores(pcb, true);
-        ReleaseMemory(pcb, "撤销进程");
-    }
-    if (cpu_.pcb == pcb) {
-        cpu_.pcb = nullptr;
-        core_.sliceUsed = 0;
-    }
+    if (pcb->state != PCB::END) Finish(pcb, false);
     Record(pid, "进程已结束并移除");
     *pcb = PCB{};
     entries_.erase(pid);
+}
+
+// 处理不计费指令，直到该 CPU 取得下一条需要占用 tick 的指令。
+bool KernelSession::Prepare(int cpu) {
+    auto* t = scheduler_.current(cpu);
+    if (!t) return false;
+    auto& pcb = *t->process->pcb;
+    const auto& code = t->process->programs;
+    const auto instruction = t->programCounter < code.size() ? code[t->programCounter]
+                                                             : Instruction{Instruction::ThreadExit};
+    switch (instruction.type) {
+        case Instruction::Exit:
+            pcb.exitCode = instruction.argument;
+            pcb.programCounter = ++t->programCounter;
+            EndThread(*t, false);
+            Finish(&pcb, false);
+            break;
+        case Instruction::ThreadExit:
+            pcb.programCounter = ++t->programCounter;
+            EndThread(*t, false);
+            scheduler_.sync(pcb);
+            if (pcb.state == PCB::END) ReleaseMemory(&pcb, "最后一个线程退出");
+            break;
+        case Instruction::Yield:
+            ++t->programCounter;
+            scheduler_.yield(*t);
+            Record(pcb.pid, "YIELD → READY");
+            break;
+        case Instruction::IO:
+        case Instruction::READ:
+            cpu_.executeThread(*t, instruction, &core_);
+            Record(pcb.pid, "RUNNING → BLOCK；等待 I/O");
+            break;
+        default: return false;
+    }
+    SyncThreads();
+    return true;
+}
+
+CPU::State KernelSession::Execute(TCB& task, Instruction instruction) {
+    auto& pcb = *task.process->pcb;
+    if (instruction.type == Instruction::ThreadCreate ||
+        instruction.type == Instruction::ThreadJoin) {
+        if (instruction.type == Instruction::ThreadCreate) {
+            const int tid = AddThread(task.pid, instruction.argument);
+            if (tid < 0) return CPU::ERROR;
+            Record(task.pid, "创建 TID=" + std::to_string(tid));
+        } else {
+            auto it = pcb.threads.find(instruction.argument);
+            if (it == pcb.threads.end() || instruction.argument == task.tid) return CPU::ERROR;
+            if (it->second.state != PCB::END) {
+                task.joinTarget = instruction.argument;
+                task.state = PCB::BLOCK;
+            }
+        }
+        ++task.programCounter;
+        ++task.CPUTime;
+        return task.joinTarget ? CPU::BLOCKED : CPU::CONTINUE;
+    }
+    ExecutionContext* semaphoreWaiter = nullptr;
+    if (instruction.type == Instruction::V) {
+        Core::Semaphore* semaphores[] = {&cpu_.mutex, &cpu_.full, &cpu_.empty};
+        const auto& queue = semaphores[instruction.argument]->PCBlist;
+        if (!queue.empty()) semaphoreWaiter = queue.front();
+    }
+    const auto result = cpu_.executeThread(task, instruction, &core_);
+    if (instruction.type == Instruction::ACCESS || instruction.type == Instruction::RECV)
+        pcb.lastReadValue = task.lastReadValue;
+    const auto arg = std::to_string(instruction.argument);
+    if (instruction.type == Instruction::COMPUTE && task.instructionRemainingTicks == 0) {
+        Record(task.pid, "计算完成", "COMPUTE " + arg);
+    } else if (instruction.type == Instruction::REQUEST) {
+        std::string outcome;
+        if (result == CPU::ERROR) outcome = "拒绝，检查资源登记与最大需求";
+        else if (task.wait == PCB::Wait::Unsafe)
+            outcome = "试分配不安全，阻塞等待";
+        else if (task.wait == PCB::Wait::Resource)
+            outcome = "可用资源不足，阻塞等待";
+        else
+            outcome = "获批，持有 " +
+                      std::to_string(core_.resources->table().at(task.pid).allocation[0]) + " 份";
+        Record(task.pid, std::move(outcome), "REQUEST " + arg);
+    } else if (instruction.type == Instruction::RELEASE) {
+        Record(task.pid, result == CPU::ERROR ? "释放失败" : "归还 " + arg + " 份资源",
+               "RELEASE " + arg);
+    } else if (instruction.type == Instruction::SEND) {
+        Record(task.pid, result == CPU::ERROR ? "发送失败" : "消息已送达 P" + arg,
+               "SEND " + arg + " " + std::to_string(instruction.value));
+    } else if (instruction.type == Instruction::RECV) {
+        if (result == CPU::BLOCKED) Record(task.pid, "邮箱为空，阻塞等待", "RECV");
+        else if (result == CPU::CONTINUE)
+            Record(task.pid, "收到消息 " + std::to_string(task.lastReadValue), "RECV");
+    }
+    if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY)
+        Record(semaphoreWaiter->pid, "V 唤醒 → READY");
+    if (semaphoreWaiter && semaphoreWaiter->state == PCB::READY_SUSPENDED)
+        Record(semaphoreWaiter->pid, "V 唤醒 → READY_SUSPENDED；等待换入");
+
+    return result;
+}
+
+KernelSession::CpuSample KernelSession::Step(bool roundRobin, int quantum, bool sequential) {
+    Scope scope(*this);
+    Dispatch(sequential);
+    // 另一逻辑 CPU 上的 EXIT 可能连带撤销已选中的线程，需重新检查新派发的入口。
+    for (int i = 0; i < cpuCount();) {
+        if (Prepare(i)) {
+            Dispatch(sequential);
+            i = 0;
+        } else
+            ++i;
+    }
+
+    CLOCK::tick(1);
+    auto* waiting = Core::blockedProcesses.empty() ? nullptr : Core::blockedProcesses.front();
+    core_.processBlocked();
+    if (waiting && waiting->state == PCB::READY) Record(waiting->pid, "I/O 完成 → READY");
+    SyncThreads();
+    CpuSample sample{};
+    // 同一拍按 CPU 编号提交共享内存操作。新就绪线程在拍末派发，不能重复计费。
+    for (int i = 0; i < cpuCount(); ++i) {
+        auto* t = scheduler_.current(i);
+        if (!t) continue;
+        auto& pcb = *t->process->pcb;
+        const auto before = t->CPUTime;
+        const auto result = Execute(*t, t->process->programs[t->programCounter]);
+        if (t->CPUTime > before) {
+            sample[i] = t->pid;
+            ++pcb.CPUTime;
+        }
+        // 指令唤醒的等待者应先于本拍被抢占的线程入队。
+        SyncThreads();
+        if (result == CPU::ERROR) {
+            Record(t->pid, "执行错误 TID=" + std::to_string(t->tid) +
+                               " PC=" + std::to_string(t->programCounter));
+            Finish(&pcb, true);
+        } else if (result == CPU::BLOCKED) {
+            if (t->joinTarget) Record(t->pid, "等待 TID=" + std::to_string(t->joinTarget));
+            else if (t->wait == PCB::Wait::None)
+                Record(t->pid, "P → BLOCK；等待信号量");
+        } else if (scheduler_.account(i, roundRobin, quantum)) {
+            Record(t->pid, "RUNNING → READY；RR 时间片用完，抢占并移至就绪队尾");
+        }
+        SyncThreads();
+    }
+    Dispatch(sequential);
+    return sample;
 }
 
 bool KernelSession::Suspend(int pid, std::string& error) {
@@ -309,6 +356,7 @@ bool KernelSession::Suspend(int pid, std::string& error) {
         error = "挂起失败：内存换出失败，进程保持原状态";
         return false;
     }
+    scheduler_.sync(*pcb);
     Record(pid, pcb->state == PCB::BLOCK_SUSPENDED
                     ? "BLOCK → BLOCK_SUSPENDED；已换出至模拟交换区，继续等待原事件"
                     : "READY → READY_SUSPENDED；已换出至模拟交换区并释放主存");
@@ -316,13 +364,7 @@ bool KernelSession::Suspend(int pid, std::string& error) {
 }
 
 std::deque<int> KernelSession::readyPids() const {
-    auto queue = ready_;
-    std::deque<int> result;
-    while (!queue.empty()) {
-        result.push_back(queue.front().pcb->pid);
-        queue.pop();
-    }
-    return result;
+    return scheduler_.readyPids();
 }
 
 int KernelSession::memoryUsed(int pid) const {

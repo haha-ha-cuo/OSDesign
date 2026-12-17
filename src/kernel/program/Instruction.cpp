@@ -12,6 +12,12 @@ Instruction Instruction::parseInstruction(const std::string& line) {
     Instruction instruction{};
     if (operation == "COMPUTE") {
         instruction.type = COMPUTE;
+    } else if (operation == "THREAD_CREATE") {
+        instruction.type = ThreadCreate;
+    } else if (operation == "THREAD_JOIN") {
+        instruction.type = ThreadJoin;
+    } else if (operation == "THREAD_EXIT") {
+        instruction.type = ThreadExit;
     } else if (operation == "IO") {
         instruction.type = IO;
     } else if (operation == "READ") {
@@ -44,11 +50,12 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         throw std::invalid_argument("未知指令：" + operation);
     }
 
-    if (instruction.type != Yield && instruction.type != RECV) {
+    if (instruction.type != Yield && instruction.type != RECV && instruction.type != ThreadExit) {
         if (!(input >> instruction.argument)) {
             throw std::invalid_argument("指令需要一个整数参数：" + operation);
         }
-        if (instruction.type == JUMP || instruction.type == LOOP) {
+        if (instruction.type == JUMP || instruction.type == LOOP ||
+            instruction.type == ThreadCreate) {
             if (instruction.argument < 0) {
                 throw std::invalid_argument("跳转目标不能为负数：" + operation);
             }

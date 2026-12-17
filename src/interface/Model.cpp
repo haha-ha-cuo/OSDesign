@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -28,7 +29,18 @@ std::string Lower(std::string value) {
     return value;
 }
 
-void AppendCpuSample(AppState& state, bool busy) {
+void AppendCpuSample(AppState& state, const KernelSession::CpuSample& sample) {
+    int used = 0;
+    for (int i = 0; i < state.kernel->cpuCount(); ++i) {
+        auto& window = state.coreBusy[i];
+        auto& history = state.coreHistory[i];
+        used += sample[i] != 0;
+        window.push_back(sample[i] != 0);
+        if (window.size() > kCpuWindow) window.pop_front();
+        history.push_back(100.0 * std::count(window.begin(), window.end(), true) / window.size());
+        if (history.size() > kCpuWindow) history.pop_front();
+    }
+    const double busy = static_cast<double>(used) / state.kernel->cpuCount();
     state.cpuBusyWindow.push_back(busy);
     if (state.cpuBusyWindow.size() > kCpuWindow) state.cpuBusyWindow.pop_front();
     state.cpuUsageHistory.push_back(CpuPercent(state));
@@ -83,8 +95,9 @@ AppState MakeDemoState() {
     };
     for (const auto* path : {"/examples", "/home", "/home/student", "/logs"})
         check(state.files->mkdir(path, 0));
-    for (const auto* name : {"consumer.txt", "producer.txt", "fcfs_cpu.txt", "fcfs_io.txt",
-                             "task_a.txt", "task_b.txt"}) {
+    for (const auto* name :
+         {"consumer.txt", "producer.txt", "fcfs_cpu.txt", "fcfs_io.txt", "task_a.txt", "task_b.txt",
+          "threads.txt", "multi_cpu.txt", "multi_io.txt"}) {
         std::ifstream input(std::string(OSDESIGN_EXAMPLES_DIR) + "/" + name);
         if (!input) throw std::runtime_error(std::string("无法读取示例：") + name);
         const std::string content(std::istreambuf_iterator<char>(input), {});
@@ -93,8 +106,13 @@ AppState MakeDemoState() {
         check(WriteFileContent(state, path, content));
     }
     check(state.files->create("/examples/README.txt", 0));
-    check(WriteFileContent(state, "/examples/README.txt",
-                           "OSDesign 示例程序\n程序内容由内核指令解析器加载。"));
+    check(
+        WriteFileContent(state, "/examples/README.txt",
+                         "OSDesign 示例程序\n程序内容由内核指令解析器加载。\n"
+                         "多进程测试可在终端依次运行\n"
+                         "run /examples/multi_cpu.txt\n"
+                         "run /examples/multi_io.txt\n"
+                         "两个进程分别启动 3 个和 2 个线程，通过 P 0 和 V 0 互斥访问共享区 10。"));
     check(state.files->create("/home/student/notes.txt", 0));
     check(WriteFileContent(state, "/home/student/notes.txt", "OSDesign 实验记录"));
     check(state.files->chmod("/home/student/notes.txt", 0, 4, 4));
@@ -155,26 +173,8 @@ void SyncKernelState(AppState& state) {
             wakeups.emplace_back(
                 pid, reason + (pcb.state == PCB::READY_SUSPENDED ? "，等待换入" : "，恢复就绪"));
         }
-        process->threads.clear();
-        if (entry.threads) {
-            for (const auto& thread : entry.threads->threads()) {
-                std::string threadState;
-                switch (thread.state) {
-                    case UserThreadScheduler::State::Ready: threadState = "就绪"; break;
-                    case UserThreadScheduler::State::Running:
-                        threadState = pcb.state == PCB::RUNNING ? "运行" : "就绪";
-                        break;
-                    case UserThreadScheduler::State::Finished: threadState = "结束"; break;
-                    case UserThreadScheduler::State::Killed: threadState = "撤销"; break;
-                }
-                if (pcb.state == PCB::READY_SUSPENDED &&
-                    (thread.state == UserThreadScheduler::State::Ready ||
-                     thread.state == UserThreadScheduler::State::Running))
-                    threadState = "挂起";
-                process->threads.push_back(
-                    {thread.tid, threadState, static_cast<int>(thread.pc), thread.cpuTicks});
-            }
-        }
+        process->threadCount = static_cast<int>(std::ranges::count_if(
+            pcb.threads, [](const auto& entry) { return entry.second.state != PCB::END; }));
         process->name = pcb.name;
         process->ppid = pcb.ppid;
         process->priority = pcb.priority;
@@ -208,10 +208,21 @@ void SyncKernelState(AppState& state) {
                             process->waitReason = pcb.IOtag ? "I/O" : "信号量";
                         break;
                 }
+                if (pcb.threads.size() > 1) {
+                    const auto it = std::ranges::find_if(pcb.threads, [](const auto& item) {
+                        return item.second.state == PCB::BLOCK;
+                    });
+                    if (it != pcb.threads.end() && it->second.joinTarget)
+                        process->waitReason = "等待 T" + std::to_string(it->second.joinTarget);
+                }
                 if (pcb.state == PCB::BLOCK_SUSPENDED)
                     process->waitReason = "阻塞挂起；" + process->waitReason;
                 break;
-            case PCB::END: process->state = "结束"; break;
+            case PCB::END:
+                process->state = "结束";
+                // 退出时停止统计进程占用率，保留累计 CPU 时间和全系统历史曲线。
+                process->cpuWindow.clear();
+                break;
             default: process->state = "创建"; break;
         }
     }
@@ -222,13 +233,16 @@ void SyncKernelState(AppState& state) {
 }
 
 void AdvanceTick(AppState& state) {
-    const int busyPid = state.kernel->Step(state.policy == SchedulePolicy::Rr, state.timeQuantum);
+    const auto sample =
+        state.kernel->Step(state.policy == SchedulePolicy::Rr, state.timeQuantum, state.systemDemo);
     SyncKernelState(state);
     for (auto& process : state.processes) {
-        process.cpuWindow.push_back(process.pid == busyPid);
+        if (process.threadCount == 0) continue;
+        process.cpuWindow.push_back(static_cast<double>(std::ranges::count(sample, process.pid)) /
+                                    state.kernel->cpuCount());
         if (process.cpuWindow.size() > kCpuWindow) process.cpuWindow.pop_front();
     }
-    AppendCpuSample(state, busyPid != 0);
+    AppendCpuSample(state, sample);
     if (state.systemDemo && !state.kernel->runningPid() && state.kernel->readyPids().empty()) {
         // I/O 可自行完成；只有资源或邮箱等待时，空转无法推进演示。
         bool finished = true;
@@ -260,6 +274,8 @@ static void ResetKernel(AppState& state, SchedulePolicy policy, int quantum) {
     state.timeQuantum = std::clamp(quantum, 1, 20);
     state.cpuBusyWindow.clear();
     state.cpuUsageHistory.clear();
+    state.coreBusy = {};
+    state.coreHistory = {};
     state.processes.clear();
     state.memoryUsedUnits = 0;
     state.selectedPid = 0;
@@ -270,6 +286,7 @@ static void ResetKernel(AppState& state, SchedulePolicy policy, int quantum) {
 }
 
 void StartSystemDemo(AppState& state) {
+    // 保留逐拍讲解银行家算法的单 CPU 演示时序。
     ResetKernel(state, SchedulePolicy::Rr, 1);
     auto& resources = state.kernel->resources().emplace(ResourceManager::Quantities{3},
                                                         ResourceManager::Policy::Banker);
@@ -304,13 +321,13 @@ void ResetProcessSimulation(AppState& state, SchedulePolicy policy, int quantum)
 
 double CpuPercent(const AppState& state) {
     if (state.cpuBusyWindow.empty()) return 0.0;
-    const auto busy = std::count(state.cpuBusyWindow.begin(), state.cpuBusyWindow.end(), true);
+    const auto busy = std::accumulate(state.cpuBusyWindow.begin(), state.cpuBusyWindow.end(), 0.0);
     return 100.0 * static_cast<double>(busy) / static_cast<double>(state.cpuBusyWindow.size());
 }
 
 double ProcessCpuPercent(const ProcessInfo& process) {
     if (process.cpuWindow.empty()) return 0.0;
-    const auto busy = std::count(process.cpuWindow.begin(), process.cpuWindow.end(), true);
+    const auto busy = std::accumulate(process.cpuWindow.begin(), process.cpuWindow.end(), 0.0);
     return 100.0 * static_cast<double>(busy) / static_cast<double>(process.cpuWindow.size());
 }
 

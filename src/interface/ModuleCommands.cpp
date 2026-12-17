@@ -79,6 +79,34 @@ void LivePid(AppState& state, int pid) {
     if (!process || process->state == "结束") throw std::invalid_argument("进程不存在或已结束");
 }
 
+void ThreadCommand(AppState& state, Arguments& args) {
+    const auto op = args.word();
+    const int pid = args.number();
+    if (op == "list") {
+        args.end();
+        const auto* process = FindProcess(state, pid);
+        if (!process) throw std::invalid_argument("进程不存在");
+        PrintThreads(state, *process);
+        return;
+    }
+    LivePid(state, pid);
+    const int value = args.number();
+    args.end();
+    if (op == "add") {
+        int tid = state.kernel->AddThread(pid, value);
+        if (tid < 0) throw std::invalid_argument("线程入口超出程序范围，地址从 0 开始");
+        AppendTerminal(state, "TID=" + std::to_string(tid));
+    } else if (op == "kill") {
+        Result(state, state.kernel->KillThread(pid, value));
+    } else if (op == "yield") {
+        if (!state.kernel->YieldThread(pid, value))
+            throw std::invalid_argument("请选择正在运行的线程");
+        Result(state, true);
+    } else
+        throw std::invalid_argument("未知 thread 操作");
+    SyncKernelState(state);
+}
+
 void FileCommand(AppState& state, Arguments& args) {
     auto& fs = *state.files;
     const auto op = args.word();
@@ -169,53 +197,6 @@ void FileCommand(AppState& state, Arguments& args) {
         throw std::invalid_argument("未知 fs 操作；输入 help 查看语法");
     Status(state, status);
     RefreshFileState(state);
-}
-
-void ThreadCommand(AppState& state, Arguments& args) {
-    const auto op = args.word();
-    if (op == "start" || op == "add") {
-        const int pid = op == "add" ? args.number() : 0;
-        const auto path = Path(state, args);
-        args.end();
-        std::string source, error;
-        const auto status = ReadFileContent(state, path, source);
-        if (status != FS::Status::Ok) {
-            Status(state, status);
-            return;
-        }
-        const int id = op == "start"
-                           ? state.kernel->CreateThreadProcess(BaseName(path), path, source, error)
-                           : state.kernel->AddThread(pid, BaseName(path), source, error);
-        SyncKernelState(state);
-        if ((op == "start" && id == 0) || id < 0) AppendTerminal(state, error, true);
-        else {
-            if (op == "start") state.selectedPid = id;
-            AppendTerminal(state,
-                           std::string(op == "start" ? "PID=" : "TID=") + std::to_string(id));
-        }
-        return;
-    }
-    const int pid = args.number();
-    if (op == "kill") {
-        const int tid = args.number();
-        args.end();
-        Result(state, state.kernel->KillThread(pid, tid));
-    } else if (op == "yield") {
-        args.end();
-        Result(state, state.kernel->YieldThread(pid));
-    } else if (op == "list") {
-        args.end();
-        const auto it = state.kernel->entries().find(pid);
-        if (it == state.kernel->entries().end() || !it->second.threads)
-            throw std::invalid_argument("不是线程进程");
-        for (const auto& thread : it->second.threads->threads())
-            AppendTerminal(state, "TID=" + std::to_string(thread.tid) +
-                                      " PC=" + std::to_string(thread.pc) +
-                                      " CPU=" + std::to_string(thread.cpuTicks) +
-                                      " remaining=" + std::to_string(thread.remainingTicks));
-    } else
-        throw std::invalid_argument("未知 thread 操作");
-    SyncKernelState(state);
 }
 
 void IpcCommand(AppState& state, Arguments& args) {
@@ -471,7 +452,7 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
 bool ExecuteModuleCommand(AppState& state, std::string_view command) {
     Arguments args(command);
     const auto module = args.word();
-    if (module != "fs" && module != "thread" && module != "ipc" && module != "pipe" &&
+    if (module != "thread" && module != "fs" && module != "ipc" && module != "pipe" &&
         module != "resource" && module != "mem" && module != "memlab" && module != "disk" &&
         module != "demo")
         return false;
@@ -521,9 +502,9 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
     if (module.empty()) {
         for (const auto* line :
              {"demo system   重置进程并自动运行；demo log 回看过程",
+              "help thread   添加、查看、让出和撤销用户线程",
               "help fs       文件、目录、权限、记录、磁盘统计和缓存",
-              "help thread   用户线程的创建、列表、让出和撤销", "help ipc      具名共享区与邮箱",
-              "help pipe     管道读写和端点管理",
+              "help ipc      具名共享区与邮箱", "help pipe     管道读写和端点管理",
               "help resource 资源与死锁；resource demo 演示银行家算法",
               "help mem      当前进程的真实主存",
               "help memlab   内存实验；memlab demo 演示 FIFO 换页",
@@ -531,7 +512,7 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
             AppendTerminal(state, line);
         return;
     }
-    if (module != "fs" && module != "thread" && module != "ipc" && module != "pipe" &&
+    if (module != "thread" && module != "fs" && module != "ipc" && module != "pipe" &&
         module != "resource" && module != "mem" && module != "memlab" && module != "disk" &&
         module != "demo") {
         AppendTerminal(state, "未知帮助主题", true);
@@ -540,13 +521,14 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
     for (const auto* line :
          {"demo system 重置进程，自动演示资源申请、消息收发和主存回收",
           "demo log 查看运行过程；resource table 查看资源；mem partitions 查看主存",
+          "thread add <PID> <入口地址>  复用进程代码，地址从 0 开始",
+          "thread list <PID>  查看用户线程、内核线程和逻辑 CPU 的映射",
+          "thread yield|kill <PID> <TID>  让出执行权或撤销线程",
           "fs df",
           "fs mkdir|rmdir|rm|cat|stat|truncate <路径>；fs create <路径>",
           "fs write <路径> <偏移> <文本>；当前内核不支持缓存统计、缓存同步和定长记录读写",
           "fs link <源路径> <新路径>；fs chmod <路径> <所有者权限0-7> <其他权限0-7>",
           "fs access <PID> <路径> <r|w|rw>；文件操作默认使用内核系统控制台 PID 0",
-          "thread start <程序>；thread add <PID> <程序>；thread list|yield <PID>；thread kill "
-          "<PID> <TID>",
           "ipc send <发送PID> <接收PID> <值>；ipc recv <PID>",
           "ipc create <PID> <名称> <大小>；ipc attach|detach <PID> <名称>",
           "ipc read <PID> <名称> <偏移>；ipc write <PID> <名称> <偏移> <值>",
@@ -566,8 +548,6 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "disk <fcfs|sstf|scan> <起始磁道> <请求...>（现有磁盘调度算法）"})
         if (std::string_view(line).starts_with(std::string(module) + " "))
             AppendTerminal(state, line);
-    if (module == "thread")
-        AppendTerminal(state, "线程随 tick 和自动运行推进；不支持 I/O、P/V、资源和邮箱指令");
     if (module == "ipc" || module == "pipe" || module == "resource")
         AppendTerminal(state,
                        "终端手动请求不阻塞 PCB；程序中的 REQUEST 和 RECV 可阻塞并自动唤醒。");

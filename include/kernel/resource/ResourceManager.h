@@ -43,6 +43,8 @@ public:
     RequestResult request(int pid, std::span<const int> amounts, SafetyTrace* trace = nullptr);
     // 空值表示无效操作；成功时返回此次释放后获批的等待者。
     std::optional<std::vector<int>> release(int pid, std::span<const int> amounts);
+    // 撤销等待线程的请求，保留进程已经持有的资源。
+    void cancelRequest(int pid);
     std::optional<std::vector<int>> removeProcess(int pid);
 
     // 视图在本管理器的生命周期内有效，内容随分配和释放更新。

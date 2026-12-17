@@ -24,9 +24,10 @@ using ftxui::vbox;
 constexpr int kVisibleLines = 32;
 constexpr int kMaxTerminalLines = 2000;
 
-const char* const kCommands[] = {"help", "ps",     "inspect",  "run",  "ls",     "cd",   "pwd",
-                                 "tick", "status", "clear",    "echo", "whoami", "fs",   "thread",
-                                 "ipc",  "pipe",   "resource", "mem",  "memlab", "disk", "demo"};
+const char* const kCommands[] = {"help", "ps",   "inspect", "run",      "ls",   "cd",
+                                 "pwd",  "tick", "status",  "clear",    "echo", "whoami",
+                                 "fs",   "ipc",  "pipe",    "resource", "mem",  "memlab",
+                                 "disk", "demo", "thread"};
 
 std::string RemoveLastGlyph(std::string value) {
     if (value.empty()) return value;
@@ -150,6 +151,7 @@ std::string ProgramName(const std::string& fileName) {
 std::string ProcessLine(const ProcessInfo& process) {
     return theme::FitText(std::to_string(process.pid), 6) + theme::FitText(process.name, 16) +
            theme::FitText(process.state, 8) +
+           theme::FitText(std::to_string(process.threadCount), 8) +
            theme::FitText(PercentText(ProcessCpuPercent(process), 1), 8) +
            theme::FitText(std::to_string(process.cpuTime), 8) +
            theme::FitText(std::to_string(process.memoryUnits), 7) +
@@ -170,12 +172,7 @@ void PrintProcessDetails(AppState& state, const ProcessInfo& process) {
     AppendTerminal(state, "程序=" + process.path);
     AppendTerminal(state, "等待原因=" + process.waitReason);
     AppendTerminal(state, "最近读入值=" + std::to_string(process.lastReadValue));
-    AppendTerminal(state, "线程=" + std::to_string(process.threads.size()));
-    for (const ThreadInfo& thread : process.threads) {
-        AppendTerminal(state, "  TID=" + std::to_string(thread.tid) + "  " + thread.state +
-                                  "  PC=" + PadNumber(thread.pc, 2) +
-                                  "  CPU=" + std::to_string(thread.cpuTime));
-    }
+    AppendTerminal(state, "线程数=" + std::to_string(process.threadCount));
 }
 
 void PrintHelp(AppState& state) {
@@ -273,6 +270,39 @@ void PrintStatus(AppState& state) {
 
 } // namespace
 
+void PrintThreads(AppState& state, const ProcessInfo& process) {
+    const auto& pcb = *state.kernel->entries().at(process.pid).process.pcb;
+    AppendTerminal(state, "PID=" + std::to_string(process.pid) +
+                              "  ULT=" + std::to_string(process.threadCount) +
+                              "  KST=" + std::to_string(pcb.workers.size()));
+    for (const auto& [tid, t] : pcb.threads) {
+        const int cpu = state.kernel->cpuFor(t);
+        std::string label;
+        if (t.state == PCB::END) label = t.killed ? "撤销" : "结束";
+        else if (pcb.state == PCB::READY_SUSPENDED || pcb.state == PCB::BLOCK_SUSPENDED)
+            label = "挂起";
+        else if (t.state == PCB::RUNNING)
+            label = "运行";
+        else if (t.state == PCB::READY)
+            label = "就绪";
+        else if (t.joinTarget)
+            label = "等待 T" + std::to_string(t.joinTarget);
+        else if (t.IOtag)
+            label = "等待 I/O";
+        else if (t.wait == PCB::Wait::Message)
+            label = "等待消息";
+        else if (t.wait != PCB::Wait::None)
+            label = "等待资源";
+        else
+            label = "等待信号量";
+        AppendTerminal(state, "  TID=" + std::to_string(tid) +
+                                  "  KST=" + (t.kst ? std::to_string(t.kst) : "—") +
+                                  "  CPU=" + (cpu ? std::to_string(cpu) : "—") +
+                                  "  PC=" + std::to_string(t.programCounter) +
+                                  "  tick=" + std::to_string(t.CPUTime) + "  " + label);
+    }
+}
+
 std::string TerminalPrompt(const AppState& state) {
     const std::string& pwd = state.terminalPwd;
     const std::string name = pwd == "/home/student" ? "~" : BaseName(pwd);
@@ -318,9 +348,9 @@ void ExecuteTerminalCommand(AppState& state, std::string_view command) {
         state.terminalLines.clear();
     } else if (name == "ps") {
         AppendTerminal(state, theme::FitText("PID", 6) + theme::FitText("名称", 16) +
-                                  theme::FitText("状态", 8) + theme::FitText("CPU%", 8) +
-                                  theme::FitText("CPU(t)", 8) + theme::FitText("内存", 7) +
-                                  theme::FitText("PC", 5) + "路径");
+                                  theme::FitText("状态", 8) + theme::FitText("线程数", 8) +
+                                  theme::FitText("CPU%", 8) + theme::FitText("CPU(t)", 8) +
+                                  theme::FitText("内存", 7) + theme::FitText("PC", 5) + "路径");
         for (const ProcessInfo& process : state.processes) {
             AppendTerminal(state, ProcessLine(process));
         }

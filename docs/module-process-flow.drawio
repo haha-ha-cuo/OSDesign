@@ -29,9 +29,6 @@
         <mxCell id="memory" value="&lt;b&gt;内存管理&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;地址空间、装入与页面管理&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EAF6EF;strokeColor=#548568;strokeWidth=1.5;fontFamily=Helvetica;fontSize=19;fontColor=#22324A;spacing=10;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="200" y="450" width="240" height="80" />
         </mxCell>
-        <mxCell id="thread" value="&lt;b&gt;创建初始线程 / TCB&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;归属进程，共享进程资源&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#5479B4;strokeWidth=1.5;fontFamily=Helvetica;fontSize=19;fontColor=#22324A;spacing=10;" vertex="1" parent="1">
-          <mxGeometry as="geometry" x="700" y="590" width="240" height="80" />
-        </mxCell>
         <mxCell id="ready" value="&lt;b&gt;就绪队列&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:14px&quot;&gt;等待获得 CPU&lt;/span&gt;" style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fillColor=#F2EDFA;strokeColor=#8B70AD;strokeWidth=1.5;fontFamily=Helvetica;fontSize=19;fontColor=#22324A;spacing=10;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="700" y="780" width="240" height="80" />
         </mxCell>
@@ -90,17 +87,13 @@
             <mxPoint as="offset" x="0" y="0" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="edge-4" value="初始化成功" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.6;strokeColor=#548568;fontFamily=Helvetica;fontSize=14;fontColor=#334155;labelBackgroundColor=#FFFFFF;spacing=4;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="memory" target="thread">
+        <mxCell id="edge-4" value="初始化成功" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.6;strokeColor=#548568;fontFamily=Helvetica;fontSize=14;fontColor=#334155;labelBackgroundColor=#FFFFFF;spacing=4;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="memory" target="ready">
           <mxGeometry as="geometry" x="0" y="0" relative="1">
             <Array as="points">
               <mxPoint x="550" y="490" />
               <mxPoint x="550" y="630" />
+              <mxPoint x="820" y="630" />
             </Array>
-            <mxPoint as="offset" x="0" y="0" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="edge-5" value="进入就绪状态" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.6;strokeColor=#5479B4;fontFamily=Helvetica;fontSize=14;fontColor=#334155;labelBackgroundColor=#FFFFFF;spacing=4;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="thread" target="ready">
-          <mxGeometry as="geometry" x="0" y="0" relative="1">
             <mxPoint as="offset" x="0" y="0" />
           </mxGeometry>
         </mxCell>
@@ -270,7 +263,7 @@
             <mxPoint as="offset" x="-16" y="0" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="notes" value="说明：线程、内存、外存、同步与死锁处理属于待接入设计；当前实现以 PCB 为调度对象。&lt;br&gt;“死锁避免”用于资源分配前检查；死锁检测与恢复应另画流程。缺页等待也需要阻塞并让出 CPU。" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontFamily=Helvetica;fontSize=15;fontColor=#526076;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="notes" value="说明：当前实现以 PCB 为调度对象。&lt;br&gt;“死锁避免”用于资源分配前检查；死锁检测与恢复应另画流程。缺页等待也需要阻塞并让出 CPU。" style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontFamily=Helvetica;fontSize=15;fontColor=#526076;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="60" y="1660" width="1680" height="50" />
         </mxCell>
       </root>

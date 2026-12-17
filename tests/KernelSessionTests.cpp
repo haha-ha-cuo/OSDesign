@@ -27,6 +27,7 @@ int Create(interface::AppState& state, const std::string& source) {
 
 void TestPreemptionPreservesInstruction() {
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     state.timeQuantum = 2;
     const int first = Create(state, "COMPUTE 8\nEXIT 7");
     const int second = Create(state, "COMPUTE 3\nEXIT 9");
@@ -52,6 +53,7 @@ void TestPreemptionPreservesInstruction() {
 
 void TestReadySuspend() {
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     state.timeQuantum = 2;
     const int first = Create(state, "COMPUTE 8\nEXIT 7");
     const int second = Create(state, "COMPUTE 3\nEXIT 9");
@@ -122,6 +124,7 @@ void TestBlockedSuspendWithIo() {
 
 void TestBlockedSuspendWithSemaphore() {
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     const int first = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     const int second = Create(state, "P 1\nCOMPUTE 1\nEXIT 0");
     interface::AdvanceTick(state);
@@ -172,6 +175,7 @@ void TestIoAndYield() {
 
 void TestSemaphoreAndSharedBuffer() {
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     state.timeQuantum = 1;
     const int consumer = Create(state, "P 1\nACCESS 0\nEXIT 0");
     Create(state, "WRITE 0 42\nV 1\nEXIT 0");
@@ -295,6 +299,7 @@ void TestCancellationAfterSemaphoreHandoff() {
 
 void TestCancellationPreservesPublishedData() {
     interface::AppState state;
+    state.kernel = std::make_unique<interface::KernelSession>(true);
     const int waiter = Create(state, "P 1\nACCESS 0\nV 2\nEXIT 0");
     interface::AdvanceTick(state);
     const int producer = Create(state, "P 2\nWRITE 0 42\nV 1\nCOMPUTE 10\nEXIT 0");

@@ -109,6 +109,10 @@ std::optional<std::vector<int>> ResourceManager::release(int pid, std::span<cons
     return retryWaiters();
 }
 
+void ResourceManager::cancelRequest(int pid) {
+    if (std::erase(waiting_, pid)) processes_.at(pid).pending.clear();
+}
+
 std::optional<std::vector<int>> ResourceManager::removeProcess(int pid) {
     const auto entry = processes_.find(pid);
     if (entry == processes_.end()) {

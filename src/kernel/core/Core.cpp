@@ -88,7 +88,15 @@ PCB* Core::findProcess(int pid) {
 bool Core::sendMessage(int sender, int recipient, int value) {
     if (!ipc.send(sender, recipient, value)) return false;
     auto* receiver = findProcess(recipient);
-    if (receiver && receiver->wait == PCB::Wait::Message) {
+    if (receiver && !receiver->threads.empty()) {
+        for (auto& [tid, thread] : receiver->threads) {
+            if (thread.wait != PCB::Wait::Message) continue;
+            thread.lastReadValue = ipc.receive(recipient).value->value;
+            receiver->lastReadValue = thread.lastReadValue;
+            resume(&thread);
+            break;
+        }
+    } else if (receiver && receiver->wait == PCB::Wait::Message) {
         receiver->lastReadValue = ipc.receive(recipient).value->value;
         resume(receiver);
     }
@@ -98,7 +106,12 @@ bool Core::sendMessage(int sender, int recipient, int value) {
 void Core::wakeGranted(std::span<const int> granted) {
     for (int pid : granted) {
         auto* pcb = findProcess(pid);
-        if (pcb && (pcb->wait == PCB::Wait::Resource || pcb->wait == PCB::Wait::Unsafe)) {
+        if (pcb && !pcb->threads.empty()) {
+            for (auto& [tid, thread] : pcb->threads) {
+                if (thread.wait == PCB::Wait::Resource || thread.wait == PCB::Wait::Unsafe)
+                    resume(&thread);
+            }
+        } else if (pcb && (pcb->wait == PCB::Wait::Resource || pcb->wait == PCB::Wait::Unsafe)) {
             resume(pcb);
         }
     }
@@ -174,49 +187,46 @@ Core::State Core::processBlocked() {
     if (blockedProcesses.empty()) {
         return SUCCESS;
     }
-    PCB* pcb = blockedProcesses.front();
+    auto* pcb = blockedProcesses.front();
     io.processIORequest(pcb);
     if (pcb->IOtag) {
         return SUCCESS;
     }
-    if (pcb->state == PCB::BLOCK_SUSPENDED) {
-        pcb->state = PCB::READY_SUSPENDED;
-    } else {
-        setProcessReady(pcb);
-    }
+    resume(pcb);
     blockedProcesses.pop();
     return SUCCESS;
 }
 
-void Core::wait(PCB* pcb, Semaphore* semaphore) {
+void Core::wait(ExecutionContext* pcb, Semaphore* semaphore) {
     semaphore->value--;
     if (semaphore->value < 0) {
         block(pcb, semaphore);
     }
 }
 
-void Core::block(PCB* pcb, Semaphore* semaphore) {
+void Core::block(ExecutionContext* pcb, Semaphore* semaphore) {
     pcb->state = PCB::BLOCK;
     semaphore->PCBlist.push_back(pcb);
 }
 
-void Core::wakeup(PCB* pcb, Semaphore* semaphore) {
+void Core::wakeup(ExecutionContext* pcb, Semaphore* semaphore) {
     pcb = semaphore->PCBlist.front();
     semaphore->PCBlist.pop_front();
     resume(pcb);
 }
 
-void Core::resume(PCB* pcb) {
+void Core::resume(ExecutionContext* pcb) {
     pcb->wait = PCB::Wait::None;
     if (pcb->state == PCB::BLOCK_SUSPENDED) {
         pcb->state = PCB::READY_SUSPENDED;
         return;
     }
     pcb->state = PCB::READY;
-    Dispatcher::addProcess(*pcb->process);
+    // 用户线程唤醒后由所属进程重新映射，不能再投递一次整个进程。
+    if (pcb->process->pcb == pcb) Dispatcher::addProcess(*pcb->process);
 }
 
-void Core::signal(PCB* pcb, Semaphore* semaphore) {
+void Core::signal(ExecutionContext* pcb, Semaphore* semaphore) {
     semaphore->value++;
     if (semaphore->value <= 0) {
         wakeup(pcb, semaphore);

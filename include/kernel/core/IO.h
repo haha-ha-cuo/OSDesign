@@ -1,11 +1,11 @@
 #ifndef OSDESIGN_IO_H
 #define OSDESIGN_IO_H
 
-class PCB;
+struct ExecutionContext;
 
 class IO {
 public:
-    void processIORequest(PCB* pcb);
+    void processIORequest(ExecutionContext* pcb);
 };
 
 #endif

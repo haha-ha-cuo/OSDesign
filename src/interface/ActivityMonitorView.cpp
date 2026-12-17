@@ -4,6 +4,9 @@
 #include "interface/Theme.h"
 
 #include <ftxui/dom/canvas.hpp>
+#include <ftxui/dom/node.hpp>
+
+#include <memory>
 
 #include <algorithm>
 #include <cmath>
@@ -26,11 +29,12 @@ using ftxui::vbox;
 constexpr int kPidWidth = 5;
 constexpr int kNameWidth = 15;
 constexpr int kStateWidth = 8;
+constexpr int kThreadWidth = 8;
 constexpr int kCpuWidth = 7;
 constexpr int kCpuTimeWidth = 8;
 constexpr int kMemoryWidth = 6;
 constexpr int kPcWidth = 4;
-constexpr int kPathWidth = 30;
+constexpr int kPathWidth = 26;
 constexpr int kWaitWidth = 26;
 constexpr int kTableRows = 8;
 enum MonitorAction { Create, Kill, Toggle, Step, Search, Sort, Schedule, Help, ProcessBase = 1000 };
@@ -60,8 +64,7 @@ Element YLabel(std::string value) {
            ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 4);
 }
 
-Element CpuChart(const AppState& state) {
-    const auto samples = state.cpuUsageHistory;
+Element CpuChart(const std::deque<double>& samples) {
     return ftxui::canvas([samples](ftxui::Canvas& canvas) {
                const int width = canvas.width();
                const int height = canvas.height();
@@ -126,30 +129,46 @@ Element CpuChart(const AppState& state) {
            ftxui::flex;
 }
 
-Element CpuPanel(const AppState& state) {
-    Element chart = vbox({
-        text(" "),
-        hbox({
-            vbox({YLabel("100"), filler(), YLabel("50"), filler(), YLabel("0")}),
-            CpuChart(state) | ftxui::flex,
-        }) | ftxui::flex,
-        hbox({
-            text("    "),
-            text("-60t") | ftxui::color(theme::kMuted),
-            filler(),
-            text("-30t") | ftxui::color(theme::kMuted),
-            filler(),
-            text("现在") | ftxui::color(theme::kMuted),
-            text(" "),
-        }),
-    });
-    Element summary = vbox({
-                          text(" "),
-                          hbox({text(" "), theme::LargePercent(PercentText(CpuPercent(state), 0))}),
-                          filler(),
-                      }) |
-                      ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 17) | ftxui::notflex;
-    return theme::Panel("CPU", hbox({std::move(summary), std::move(chart) | ftxui::flex}));
+// 窄面板改用普通字号，避免百分比占满整张曲线。
+class CpuReadout final : public ftxui::Node {
+public:
+    explicit CpuReadout(const std::string& value)
+        : Node({vbox({text(" "), hbox({text(" "), theme::LargePercent(value)}), filler()}),
+                vbox({filler(), text(" " + value) | ftxui::bold, filler()})}) {}
+
+    void SetBox(ftxui::Box box) override {
+        Node::SetBox(box);
+        selected_ = box.x_max - box.x_min + 1 < 17 ? 1 : 0;
+        children_[selected_]->SetBox(box);
+    }
+
+    void Render(ftxui::Screen& screen) override { children_[selected_]->Render(screen); }
+
+private:
+    int selected_ = 0;
+};
+
+Element CpuPanel(const AppState& state, int index) {
+    const auto& history = state.coreHistory[index];
+    const double percent = history.empty() ? 0.0 : history.back();
+    Element summary = std::make_shared<CpuReadout>(PercentText(percent, 0)) |
+                      ftxui::size(ftxui::WIDTH, ftxui::EQUAL, 17) | ftxui::xflex_shrink;
+    return theme::Panel(
+        "CPU " + std::to_string(index + 1),
+        vbox({
+            hbox({
+                std::move(summary),
+                vbox({YLabel("100"), filler(), YLabel("50"), filler(), YLabel("0")}),
+                CpuChart(history) | ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 12) |
+                    ftxui::xflex_grow,
+                text(" "),
+            }) | ftxui::flex,
+            hbox({
+                text(" 最近 60 tick"),
+                filler(),
+                text("现在 "),
+            }) | ftxui::color(theme::kMuted),
+        }));
 }
 
 Element MemoryPanel(const AppState& state) {
@@ -172,6 +191,7 @@ Element TableHeader() {
     cells.push_back(theme::Cell("PID", kPidWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("进程名称", kNameWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("状态", kStateWidth) | ftxui::color(theme::kMuted));
+    cells.push_back(theme::Cell("线程数", kThreadWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("CPU %", kCpuWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("CPU(t)", kCpuTimeWidth) | ftxui::color(theme::kMuted));
     cells.push_back(theme::Cell("内存", kMemoryWidth) | ftxui::color(theme::kMuted));
@@ -190,6 +210,7 @@ Element ProcessRow(const ProcessInfo& process, bool selected, bool striped) {
     cells.push_back(theme::Cell(std::to_string(process.pid), kPidWidth));
     cells.push_back(theme::Cell(process.name, kNameWidth));
     cells.push_back(theme::Cell(process.state, kStateWidth));
+    cells.push_back(theme::Cell(std::to_string(process.threadCount), kThreadWidth));
     cells.push_back(theme::Cell(PercentText(ProcessCpuPercent(process), 1), kCpuWidth));
     cells.push_back(theme::Cell(std::to_string(process.cpuTime), kCpuTimeWidth));
     cells.push_back(theme::Cell(std::to_string(process.memoryUnits), kMemoryWidth));
@@ -303,16 +324,19 @@ Element LogPanel(const AppState& state) {
 
 Element ActivityMonitorView::Render(const AppState& state) const {
     hits_.Clear();
+    // 统一面板的起始宽度，再等比例伸缩，避免宽终端中固定宽度截断边框。
+    const auto column = ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 40) | ftxui::xflex;
+    Elements panels;
+    for (int i = 0; i < state.kernel->cpuCount(); ++i) {
+        panels.push_back(CpuPanel(state, i) | column);
+        panels.push_back(text(" ") | ftxui::notflex);
+    }
+    panels.push_back(MemoryPanel(state) | column);
     return hbox({
         text("  "),
         vbox({
             text(" "),
-            hbox({
-                CpuPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 36) | ftxui::flex,
-                text(" "),
-                MemoryPanel(state) | ftxui::size(ftxui::WIDTH, ftxui::GREATER_THAN, 36) |
-                    ftxui::flex,
-            }) | ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 11),
+            hbox(std::move(panels)) | ftxui::size(ftxui::HEIGHT, ftxui::EQUAL, 11),
             text(" "),
             ProcessPanel(state, hits_) | ftxui::flex,
             text(" "),

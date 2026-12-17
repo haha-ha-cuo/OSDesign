@@ -26,6 +26,9 @@ int main() {
             {"COMPUTE 5", {Instruction::COMPUTE, 5}},
             {"\tIO 3\r", {Instruction::IO, 3}},
             {"READ 2", {Instruction::READ, 2}},
+            {"THREAD_CREATE 0", {Instruction::ThreadCreate, 0}},
+            {"THREAD_JOIN 2", {Instruction::ThreadJoin, 2}},
+            {"THREAD_EXIT", {Instruction::ThreadExit}},
             {"YIELD", {Instruction::Yield, 0}},
             {"EXIT 0", {Instruction::Exit, 0}},
             {"EXIT -1", {Instruction::Exit, -1}},
@@ -58,6 +61,9 @@ int main() {
         }
 
         for (const std::string line : {"",
+                                       "THREAD_CREATE -1",
+                                       "THREAD_JOIN 0",
+                                       "THREAD_EXIT 1",
                                        "UNKNOWN 1",
                                        "COMPUTE",
                                        "IO 0",

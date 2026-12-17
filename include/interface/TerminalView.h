@@ -16,6 +16,8 @@ std::string TerminalPrompt(const AppState& state);
 // 向终端追加一行。
 void AppendTerminal(AppState& state, std::string text, bool error = false);
 
+void PrintThreads(AppState& state, const ProcessInfo& process);
+
 // 执行一条模拟系统命令，帮助与错误信息都会追加到终端输出。
 void ExecuteTerminalCommand(AppState& state, std::string_view command);
 
