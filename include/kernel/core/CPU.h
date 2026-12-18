@@ -18,8 +18,13 @@ public:
     void contextShifter();
     // 退出时释放互斥锁；中途结束时也归还还未通过 V 交出的缓冲区许可。
     void releaseProcessSemaphores(ExecutionContext* process, bool interrupted);
+    // 循环缓冲区使用共享区的前 ringCapacity 个槽位，读写指针由同一会话的线程共用。
+    static constexpr int ringCapacity = 4;
+    static_assert(ringCapacity <= Dram::sharedBufferSize);
+    // 最近一次成功执行 PUT 或 GET 的槽位，尚未读写时返回 -1。
+    int lastRingSlot() const { return lastRingSlot_; }
     Core::Semaphore mutex{1, {}};
-    Core::Semaphore empty{1, {}};
+    Core::Semaphore empty{ringCapacity, {}};
     Core::Semaphore full{0, {}};
 
 private:
@@ -27,7 +32,14 @@ private:
     std::array<Core::Semaphore*, semaphoreCount> semaphores();
     void consumeGrant(ExecutionContext* task, int index);
     void postSemaphore(ExecutionContext* process, int index);
-    std::map<ExecutionContext*, std::array<int, semaphoreCount>> grants_;
+    struct Grants {
+        std::array<int, semaphoreCount> held{};
+        std::array<int, semaphoreCount> pending{}; // 已完成读写，等待 V 发布的许可
+    };
+    std::map<ExecutionContext*, Grants> grants_;
+    int in_ = 0;
+    int out_ = 0;
+    int lastRingSlot_ = -1;
 };
 
 #endif

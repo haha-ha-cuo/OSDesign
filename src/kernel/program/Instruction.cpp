@@ -30,6 +30,10 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         instruction.type = ACCESS;
     } else if (operation == "WRITE") {
         instruction.type = WRITE;
+    } else if (operation == "PUT") {
+        instruction.type = PUT;
+    } else if (operation == "GET") {
+        instruction.type = GET;
     } else if (operation == "JUMP") {
         instruction.type = JUMP;
     } else if (operation == "LOOP") {
@@ -50,7 +54,8 @@ Instruction Instruction::parseInstruction(const std::string& line) {
         throw std::invalid_argument("未知指令：" + operation);
     }
 
-    if (instruction.type != Yield && instruction.type != RECV && instruction.type != ThreadExit) {
+    if (instruction.type != Yield && instruction.type != RECV && instruction.type != GET &&
+        instruction.type != ThreadExit) {
         if (!(input >> instruction.argument)) {
             throw std::invalid_argument("指令需要一个整数参数：" + operation);
         }
@@ -67,7 +72,8 @@ Instruction Instruction::parseInstruction(const std::string& line) {
             if (instruction.argument < 0 || instruction.argument > 2) {
                 throw std::invalid_argument("PV操作参数不正确" + operation);
             }
-        } else if (instruction.type != Exit && instruction.argument <= 0) {
+        } else if (instruction.type != Exit && instruction.type != PUT &&
+                   instruction.argument <= 0) {
             throw std::invalid_argument("参数必须大于零：" + operation);
         }
     }

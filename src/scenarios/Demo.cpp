@@ -26,17 +26,16 @@ int runDemo(bool producerConsumer) {
     CPU cpu;
     std::vector<Process> processes(producerConsumer ? 2 : programFiles.size());
     std::vector<int> items;
-    for (int round = 0; round < 10; ++round) {
-        items.push_back(11);
-        items.push_back(22);
-    }
+    for (int round = 0; round < 5; ++round)
+        items.insert(items.end(), {11, 22, 33, 44});
     std::vector<int> produced;
     std::vector<int> consumed;
     std::array<int, 2> completedLoops{};
     std::array<int, 3> semaphoreWaits{};
     if (producerConsumer) {
-        cpu.empty.value = 2;
-        std::cout << "生产者—消费者：容量=2，mutex=1 full=0 empty=2，各完成20次读写\n"
+        std::cout << "生产者—消费者：容量=" << CPU::ringCapacity << "，mutex=" << cpu.mutex.value
+                  << " full=" << cpu.full.value << " empty=" << cpu.empty.value
+                  << "，各完成20次读写\n"
                   << "P/V 参数：0=mutex，1=full，2=empty；持锁 COMPUTE 6，时间片="
                   << core.timeQuantum << '\n';
     }
@@ -86,6 +85,7 @@ int runDemo(bool producerConsumer) {
                               : pcb->process->programs[pcb->programCounter];
             if (instruction.type == Instruction::COMPUTE ||
                 instruction.type == Instruction::ACCESS || instruction.type == Instruction::WRITE ||
+                instruction.type == Instruction::PUT || instruction.type == Instruction::GET ||
                 instruction.type == Instruction::JUMP || instruction.type == Instruction::LOOP ||
                 instruction.type == Instruction::P || instruction.type == Instruction::V) {
                 break;
@@ -151,16 +151,21 @@ int runDemo(bool producerConsumer) {
         }
 
         std::cout << "[t=" << CLOCK::t << " PID=" << pcb->pid << "] ";
-        if (instruction.type == Instruction::ACCESS) {
-            std::cout << "ACCESS index=" << instruction.argument << " value=" << pcb->lastReadValue;
-            if (producerConsumer) {
-                consumed.push_back(pcb->lastReadValue);
+        if (instruction.type == Instruction::PUT || instruction.type == Instruction::GET) {
+            const bool put = instruction.type == Instruction::PUT;
+            auto& values = put ? produced : consumed;
+            if (cpu.lastRingSlot() != static_cast<int>(values.size() % CPU::ringCapacity)) {
+                std::cerr << "循环缓冲区槽位顺序错误\n";
+                return 1;
             }
+            const int value = put ? instruction.argument : pcb->lastReadValue;
+            values.push_back(value);
+            std::cout << (put ? "PUT" : "GET") << " index=" << cpu.lastRingSlot()
+                      << " value=" << value;
+        } else if (instruction.type == Instruction::ACCESS) {
+            std::cout << "ACCESS index=" << instruction.argument << " value=" << pcb->lastReadValue;
         } else if (instruction.type == Instruction::WRITE) {
             std::cout << "WRITE index=" << instruction.argument << " value=" << instruction.value;
-            if (producerConsumer) {
-                produced.push_back(instruction.value);
-            }
         } else if (instruction.type == Instruction::JUMP) {
             std::cout << "JUMP target=" << instruction.argument;
         } else if (instruction.type == Instruction::LOOP) {
@@ -212,16 +217,16 @@ int runDemo(bool producerConsumer) {
               << " partitions=" << partitions.size() << '\n';
     if (producerConsumer) {
         if (produced != items || consumed != items || cpu.mutex.value != 1 ||
-            cpu.empty.value != 2 || cpu.full.value != 0 || !cpu.mutex.PCBlist.empty() ||
-            !cpu.empty.PCBlist.empty() || !cpu.full.PCBlist.empty() ||
+            cpu.empty.value != CPU::ringCapacity || cpu.full.value != 0 ||
+            !cpu.mutex.PCBlist.empty() || !cpu.empty.PCBlist.empty() || !cpu.full.PCBlist.empty() ||
             !Dispatcher::processes.empty() || !Core::blockedProcesses.empty() ||
-            completedLoops != std::array{10, 10} || semaphoreWaits[Core::MUTEX] == 0 ||
-            semaphoreWaits[Core::FULL] == 0 || semaphoreWaits[Core::EMPTY] == 0) {
+            completedLoops != std::array{20, 5} || semaphoreWaits[Core::MUTEX] == 0 ||
+            semaphoreWaits[Core::FULL] == 0) {
             std::cerr << "生产者—消费者测试失败：数据、循环、竞争或信号量最终状态错误\n";
             return 1;
         }
         std::cout << "PRODUCER_CONSUMER PASS produced=" << produced.size()
-                  << " consumed=" << consumed.size() << " mutex=1 full=0 empty=2"
+                  << " consumed=" << consumed.size() << " mutex=1 full=0 empty=" << cpu.empty.value
                   << " loops=" << completedLoops[0] + completedLoops[1]
                   << " mutex_waits=" << semaphoreWaits[Core::MUTEX]
                   << " full_waits=" << semaphoreWaits[Core::FULL]

@@ -25,9 +25,7 @@ private:
 };
 
 KernelSession::KernelSession(bool singleCpu, MemoryManager::Layout layout)
-    : core_{.dram = Dram(layout)}, scheduler_(singleCpu) {
-    cpu_.empty.value = 2;
-}
+    : core_{.dram = Dram(layout)}, scheduler_(singleCpu) {}
 
 void KernelSession::Record(int pid, std::string message, std::string action) {
     events_.push_back({CLOCK::t, pid, std::move(message), std::move(action)});
@@ -270,10 +268,18 @@ CPU::State KernelSession::Execute(TCB& task, Instruction instruction) {
         if (!queue.empty()) semaphoreWaiter = queue.front();
     }
     const auto result = cpu_.executeThread(task, instruction, &core_);
-    if (instruction.type == Instruction::ACCESS || instruction.type == Instruction::RECV)
+    if (instruction.type == Instruction::ACCESS || instruction.type == Instruction::RECV ||
+        instruction.type == Instruction::GET)
         pcb.lastReadValue = task.lastReadValue;
     const auto arg = std::to_string(instruction.argument);
-    if (instruction.type == Instruction::COMPUTE && task.instructionRemainingTicks == 0) {
+    if (result == CPU::CONTINUE &&
+        (instruction.type == Instruction::PUT || instruction.type == Instruction::GET)) {
+        const bool put = instruction.type == Instruction::PUT;
+        Record(task.pid,
+               "槽位 " + std::to_string(cpu_.lastRingSlot()) + (put ? " 写入 " : " 读出 ") +
+                   (put ? arg : std::to_string(task.lastReadValue)),
+               put ? "PUT" : "GET");
+    } else if (instruction.type == Instruction::COMPUTE && task.instructionRemainingTicks == 0) {
         Record(task.pid, "计算完成", "COMPUTE " + arg);
     } else if (instruction.type == Instruction::REQUEST) {
         std::string outcome;

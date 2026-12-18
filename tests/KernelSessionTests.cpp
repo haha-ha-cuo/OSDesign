@@ -250,11 +250,57 @@ void TestProducerConsumerExit() {
     auto state = interface::MakeDemoState();
     for (int tick = 0; tick < 500; ++tick)
         interface::AdvanceTick(state);
-    for (int index : {0, 1}) {
-        const auto& process = state.processes.at(index);
-        Require(process.state == "结束" && process.exitCode == 0 && process.cpuTime == 10 * 23,
-                "生产者和消费者应各执行十轮后正常退出");
+    const auto& producer = state.processes.at(0);
+    const auto& consumer = state.processes.at(1);
+    Require(producer.state == "结束" && producer.exitCode == 0 && producer.cpuTime == 5 * 45 &&
+                consumer.state == "结束" && consumer.exitCode == 0 && consumer.cpuTime == 20 * 12 &&
+                consumer.lastReadValue == 44,
+            "生产者与消费者应各完成 20 次循环缓冲区读写");
+}
+
+void TestRingExamples() {
+    auto state = interface::MakeDemoState();
+    interface::RemoveProcess(state, 2);
+    for (int i = 0; i < 80; ++i)
+        interface::AdvanceTick(state);
+    const auto* producer = interface::FindProcess(state, 1);
+    Require(producer->state == "阻塞" && producer->pc == 1 && producer->cpuTime == 46,
+            "写满四个槽后，第五次申请空位应阻塞");
+    for (int i = 0; i < 4; ++i)
+        Require(state.kernel->sharedValue(i) == 11 * (i + 1), "生产者没有依次写入全部四个槽位");
+
+    std::string error;
+    const auto* consumer =
+        interface::AddProcess(state, "consumer", "/examples/consumer.txt", error);
+    Require(consumer != nullptr, error);
+    std::vector<int> values;
+    for (int i = 0; i < 500 && consumer->state != "结束"; ++i) {
+        const int before = consumer->lastReadValue;
+        interface::AdvanceTick(state);
+        if (consumer->lastReadValue != before) values.push_back(consumer->lastReadValue);
     }
+    Require(values.size() == 20 && interface::FindProcess(state, 1)->state == "结束" &&
+                consumer->state == "结束",
+            "消费者启动后未唤醒生产者并读完全部产品");
+    for (int i = 0; i < 20; ++i)
+        Require(values[i] == 11 * (i % 4 + 1), "读指针绕回后未保持先进先出");
+}
+
+void TestRingCancellation() {
+    interface::AppState s;
+    const int put = Create(s, "P 2\nP 0\nPUT 77\nV 0\nV 1\nEXIT 0");
+    for (int i = 0; i < 3; ++i)
+        interface::AdvanceTick(s);
+    interface::RemoveProcess(s, put);
+    const int get = Create(s, "P 1\nP 0\nGET\nV 0\nV 2\nEXIT 0");
+    for (int i = 0; i < 3; ++i)
+        interface::AdvanceTick(s);
+    Require(interface::FindProcess(s, get)->lastReadValue == 77, "写入后撤销应交付已写入的产品");
+    interface::RemoveProcess(s, get);
+    const int next = Create(s, "P 2\nP 2\nP 2\nP 2\nP 0\nV 0\nEXIT 0");
+    for (int i = 0; i < 8; ++i)
+        interface::AdvanceTick(s);
+    Require(interface::FindProcess(s, next)->state == "结束", "取出后撤销应归还空位和互斥锁");
 }
 
 void TestProducerConsumerRestart() {
@@ -277,9 +323,8 @@ void TestProducerConsumerRestart() {
         consumer = process->pid;
         for (int tick = 0; tick < 100; ++tick)
             interface::AdvanceTick(state);
-        constexpr int loopTicks = 23;
-        Require(interface::FindProcess(state, producer)->cpuTime > loopTicks &&
-                    interface::FindProcess(state, consumer)->cpuTime > loopTicks,
+        Require(interface::FindProcess(state, producer)->cpuTime > 45 &&
+                    interface::FindProcess(state, consumer)->cpuTime > 12,
                 "重新启动后生产者和消费者应各完成一轮，并继续运行");
     }
 }
@@ -298,8 +343,8 @@ void TestCancellationAfterSemaphoreHandoff() {
     Require(interface::FindProcess(state, next)->state == "就绪", "回收的锁应唤醒等待者");
     interface::RemoveProcess(state, next);
 
-    const int reuse = Create(state, "P 2\nP 2\nP 0\nV 0\nV 2\nV 2\nEXIT 0");
-    for (int tick = 0; tick < 10; ++tick)
+    const int reuse = Create(state, "P 2\nP 2\nP 2\nP 2\nP 0\nV 0\nV 2\nV 2\nV 2\nV 2\nEXIT 0");
+    for (int tick = 0; tick < 12; ++tick)
         interface::AdvanceTick(state);
     Require(interface::FindProcess(state, reuse)->state == "结束",
             "还未执行下一条指令就被删除的进程应归还接到的锁，原生产者应归还空位");
@@ -317,9 +362,9 @@ void TestCancellationPreservesPublishedData() {
     interface::RemoveProcess(state, producer);
     interface::RemoveProcess(state, waiter);
 
-    const int fills = Create(state, "P 2\nP 2\nEXIT 0");
-    interface::AdvanceTick(state);
-    interface::AdvanceTick(state);
+    const int fills = Create(state, "P 2\nP 2\nP 2\nP 2\nEXIT 0");
+    for (int i = 0; i < CPU::ringCapacity; ++i)
+        interface::AdvanceTick(state);
     Require(interface::FindProcess(state, fills)->state == "阻塞", "发布的数据仍应占用一个空位");
     const int consumer = Create(state, "P 1\nACCESS 0\nV 2\nEXIT 0");
     for (int tick = 0; tick < 5; ++tick)
@@ -420,6 +465,8 @@ int main() {
         TestSemaphoreAndSharedBuffer();
         TestSessionIsolationAndCancellation();
         TestProducerConsumerExit();
+        TestRingExamples();
+        TestRingCancellation();
         TestProducerConsumerRestart();
         TestCancellationAfterSemaphoreHandoff();
         TestCancellationPreservesPublishedData();

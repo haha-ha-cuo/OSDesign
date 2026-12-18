@@ -13,6 +13,8 @@ public:
         Exit,
         ACCESS,
         WRITE,
+        PUT,
+        GET,
         JUMP,
         LOOP,
         P,

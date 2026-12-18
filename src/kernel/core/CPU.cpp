@@ -20,17 +20,22 @@ std::array<Core::Semaphore*, CPU::semaphoreCount> CPU::semaphores() {
 
 void CPU::consumeGrant(ExecutionContext* task, int index) {
     auto owner = grants_.find(task);
+    if (owner != grants_.end() && owner->second.pending[index] > 0) {
+        --owner->second.pending[index];
+        return;
+    }
     if (index == Core::MUTEX) {
         // V 仍允许由另一个进程发出，这时注销被归还的锁许可。
-        if (owner == grants_.end() || owner->second[index] == 0) {
-            owner = std::find_if(grants_.begin(), grants_.end(),
-                                 [](const auto& entry) { return entry.second[Core::MUTEX] > 0; });
+        if (owner == grants_.end() || owner->second.held[index] == 0) {
+            owner = std::find_if(grants_.begin(), grants_.end(), [](const auto& entry) {
+                return entry.second.held[Core::MUTEX] > 0;
+            });
         }
-    } else if (owner != grants_.end() && owner->second[index] == 0) {
+    } else if (owner != grants_.end() && owner->second.held[index] == 0) {
         // 生产者把空位变成数据，消费者把数据变回空位。
         index = index == Core::FULL ? Core::EMPTY : Core::FULL;
     }
-    if (owner != grants_.end() && owner->second[index] > 0) --owner->second[index];
+    if (owner != grants_.end() && owner->second.held[index] > 0) --owner->second.held[index];
 }
 
 void CPU::postSemaphore(ExecutionContext* process, int index) {
@@ -38,7 +43,7 @@ void CPU::postSemaphore(ExecutionContext* process, int index) {
     auto* waiter = semaphore->PCBlist.empty() ? nullptr : semaphore->PCBlist.front();
     Core::signal(process, semaphore);
     // P 唤醒后从下一条指令继续，许可在被调度前就已交给等待者。
-    if (waiter) ++grants_.at(waiter)[index];
+    if (waiter) ++grants_.at(waiter).held[index];
 }
 
 void CPU::releaseProcessSemaphores(ExecutionContext* process, bool interrupted) {
@@ -48,9 +53,11 @@ void CPU::releaseProcessSemaphores(ExecutionContext* process, bool interrupted) 
     }
     const auto entry = grants_.extract(process);
     if (entry.empty()) return;
-    const int last = interrupted ? Core::EMPTY : Core::MUTEX;
-    for (int index = Core::MUTEX; index <= last; ++index) {
-        for (int remaining = entry.mapped()[index]; remaining > 0; --remaining)
+    // 读写指针已前移时必须补发对应的 V，不能把已经写入的产品当作空位归还。
+    for (int index = Core::MUTEX; index <= Core::EMPTY; ++index) {
+        int remaining = entry.mapped().pending[index];
+        if (interrupted || index == Core::MUTEX) remaining += entry.mapped().held[index];
+        for (; remaining > 0; --remaining)
             postSemaphore(process, index);
     }
 }
@@ -127,6 +134,26 @@ CPU::State CPU::executeThread(ExecutionContext& context, Instruction instruction
             ++task->programCounter;
             return CONTINUE;
 
+        case Instruction::PUT:
+        case Instruction::GET: {
+            const bool put = instruction.type == Instruction::PUT;
+            const auto required = put ? Core::EMPTY : Core::FULL;
+            auto owner = grants_.find(task);
+            if (owner == grants_.end() || !owner->second.held[Core::MUTEX] ||
+                !owner->second.held[required])
+                return ERROR;
+
+            int& cursor = put ? in_ : out_;
+            lastRingSlot_ = cursor;
+            if (put) Dram::buffer[cursor] = instruction.argument;
+            else
+                task->lastReadValue = Dram::buffer[cursor];
+            cursor = (cursor + 1) % ringCapacity;
+            --owner->second.held[required];
+            ++owner->second.pending[put ? Core::FULL : Core::EMPTY];
+            break;
+        }
+
         case Instruction::JUMP:
         case Instruction::LOOP: {
             if (task->process == nullptr || task->instructionRemainingTicks != 0 ||
@@ -191,7 +218,7 @@ CPU::State CPU::executeThread(ExecutionContext& context, Instruction instruction
             if (instruction.type == Instruction::P) {
                 auto& grants = grants_[task];
                 Core::wait(task, semaphores()[index]);
-                if (task->state != PCB::BLOCK) ++grants[index];
+                if (task->state != PCB::BLOCK) ++grants.held[index];
             } else {
                 consumeGrant(task, index);
                 postSemaphore(task, index);
