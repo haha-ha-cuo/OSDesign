@@ -87,7 +87,9 @@ void RunExample(AppState& state, const std::string& title,
     local.running = false;
     std::string error;
     for (const auto* name : {"P1", "P2"}) {
-        if (!local.kernel->Create(name, "", "EXIT 0", error, 4)) throw std::invalid_argument(error);
+        if (!local.kernel->Create(name, "", "EXIT 0", error, 4,
+                                  KernelSession::PageAccess::ExplicitOnly))
+            throw std::invalid_argument(error);
     }
     SyncKernelState(local);
     AppendTerminal(state, title);
@@ -109,7 +111,8 @@ void RunPressureDemo(AppState& state) {
     const int last = Dram::privateMemoryUnits + 1;
     std::string error;
     for (int i = 1; i <= last; ++i) {
-        if (!session.Create("P" + std::to_string(i), "", "EXIT 0", error))
+        if (!session.Create("P" + std::to_string(i), "", "EXIT 0", error, 1,
+                            KernelSession::PageAccess::ExplicitOnly))
             throw std::invalid_argument(error);
     }
     Table rows{{"操作", "驻留", "P1", "缺页", "置换", "写回"}};

@@ -32,7 +32,8 @@ void KernelSession::Record(int pid, std::string message, std::string action) {
 }
 
 int KernelSession::Create(const std::string& name, const std::string& path,
-                          const std::string& source, std::string& error, int memoryUnits) {
+                          const std::string& source, std::string& error, int memoryUnits,
+                          PageAccess access) {
     Scope scope(*this);
     Process program;
     std::istringstream input(source);
@@ -80,7 +81,11 @@ int KernelSession::Create(const std::string& name, const std::string& path,
     pcb->name = name.empty() ? "process_" + std::to_string(pcb->pid) : name;
     scheduler_.create(*pcb, 0);
     if (layout == MemoryManager::Layout::DemandPaged) {
-        Record(pcb->pid, "建立页表，逻辑 " + std::to_string(memoryUnits) + " 单元，驻留 0 单元",
+        entry.useEntryPage = access == PageAccess::Program;
+        if (entry.useEntryPage) core_.dram.readPrivate(pcb->pid, 0);
+        Record(pcb->pid,
+               "建立页表，逻辑 " + std::to_string(memoryUnits) + " 单元，驻留 " +
+                   std::to_string(memoryUsed(pcb->pid)) + " 单元",
                "创建进程");
         return pcb->pid;
     }
@@ -209,6 +214,8 @@ bool KernelSession::Prepare(int cpu) {
     auto* t = scheduler_.current(cpu);
     if (!t) return false;
     auto& pcb = *t->process->pcb;
+    // 指令保存在宿主容器中，模拟取指时还需调回可能被 FIFO 换出的入口页。
+    if (entries_.at(pcb.pid).useEntryPage) core_.dram.readPrivate(pcb.pid, 0);
     const auto& code = t->process->programs;
     const auto instruction = t->programCounter < code.size() ? code[t->programCounter]
                                                              : Instruction{Instruction::ThreadExit};

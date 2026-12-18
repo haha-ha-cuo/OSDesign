@@ -254,7 +254,7 @@ void TestPersonalDemos() {
     for (int i = 0; i < 2; ++i)
         check("deadlock", {"无安全序列", "deadlock  →  []", "deadlock  →  [1, 2]",
                            "victim=2 granted=[1]", "deadlock  →  []", "available  →  [1, 1]"});
-    Require(state.processes.size() == 2 && state.tick == 0 && state.memoryUsedUnits == 1 &&
+    Require(state.processes.size() == 2 && state.tick == 0 && state.memoryUsedUnits == 2 &&
                 state.kernel->memory().readPrivate(1, 0) == 88 &&
                 state.memoryLab->read(1, 0) == 0 && state.kernel->resources()->available()[0] == 5,
             "分项演示不应影响当前进程、内存实验和资源表");
@@ -262,11 +262,43 @@ void TestPersonalDemos() {
     LastContains(state, "sender=1 value=73");
 }
 
-void TestDefaultDemandPaging() {
+void TestProgramResidency() {
+    AppState state;
+    Program(state, "/examples/cpu.txt", "COMPUTE 100\nEXIT 0");
+    std::string error;
+    Require(AddProcess(state, "first", "/examples/cpu.txt", error, 3) != nullptr, error);
+    const auto& memory = state.kernel->memory().privateMemory();
+    Require(state.tick == 0 && state.memoryUsedUnits == 1 &&
+                FindProcess(state, 1)->memoryUnits == 1 && memory.read(1, 0) == 0 &&
+                !memory.read(1, 1) && !memory.read(1, 2),
+            "装载后应立即显示入口页，其余页面仍按需调入");
+    Command(state, "mem write 1 0 42");
+    Command(state, "run /examples/cpu.txt");
+    Require(state.tick == 0 && MemoryPercent(state) == 12.5 &&
+                FindProcess(state, 2)->memoryUnits == 1,
+            "run 后无需推进时钟即可看到实际占用");
+    Command(state, "mem partitions");
+    LastContains(state, "已用 2  空闲 14");
+    for (int i = 2; i <= Dram::privateMemoryUnits; ++i)
+        Process(state, "/examples/cpu.txt");
+    Require(!memory.read(1, 0) && FindProcess(state, 1)->memoryUnits == 0 &&
+                MemoryPercent(state) == 100,
+            "主存满时被置换的入口页应从进程占用中扣除");
+    AdvanceTick(state);
+    Require(memory.read(1, 0) == 42 && FindProcess(state, 1)->memoryUnits == 1 &&
+                state.memoryUsedUnits == Dram::privateMemoryUnits,
+            "重新取指应调回被置换的入口页并保留原值");
+    RemoveProcess(state, 1);
+    Require(state.memoryUsedUnits == Dram::privateMemoryUnits - 1, "移除进程后应释放入口页");
+}
+
+void TestExplicitDemandPaging() {
     AppState state;
     std::string error;
     for (int i = 1; i <= Dram::privateMemoryUnits + 1; ++i)
-        Require(state.kernel->Create("p", "", "EXIT 0", error) == i, error);
+        Require(state.kernel->Create("p", "", "EXIT 0", error, 1,
+                                     KernelSession::PageAccess::ExplicitOnly) == i,
+                error);
     SyncKernelState(state);
     Require(state.memoryUsedUnits == 0 && state.kernel->readyPids().size() == 17,
             "创建第 17 个进程不应调页或挂起进程");
@@ -411,7 +443,7 @@ void TestMemoryAndReset() {
     Command(state, "memlab alloc 1 4");
     Command(state, "memlab write 1 3 57");
     Command(state, "memlab out 1");
-    Require(!state.memoryLab->read(1, 3) && state.memoryUsedUnits == 1,
+    Require(!state.memoryLab->read(1, 3) && state.memoryUsedUnits == 2,
             "换出未调用内存模块或污染进程主存");
     Command(state, "memlab in 1");
     Command(state, "memlab read 1 3");
@@ -445,7 +477,8 @@ int main() {
         TestIpcAndResources();
         TestModuleDemos();
         TestPersonalDemos();
-        TestDefaultDemandPaging();
+        TestProgramResidency();
+        TestExplicitDemandPaging();
         TestSystemDemo();
         TestExternalWakeup();
         TestDemandMemoryCommands();

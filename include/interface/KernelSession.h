@@ -13,9 +13,12 @@ namespace interface {
 // 单线程 UI 的内核会话；PCB 引用有效至进程删除或会话销毁。
 class KernelSession {
 public:
+    // 普通程序在装载和取指时访问第 0 页，分页演示由脚本显式控制访问顺序。
+    enum class PageAccess { Program, ExplicitOnly };
     struct Entry {
         Process process;
         std::string path;
+        bool useEntryPage = false;
     };
     struct Event {
         int tick;
@@ -28,7 +31,7 @@ public:
     KernelSession(const KernelSession&) = delete;
     KernelSession& operator=(const KernelSession&) = delete;
     int Create(const std::string& name, const std::string& path, const std::string& source,
-               std::string& error, int memoryUnits = 1);
+               std::string& error, int memoryUnits = 1, PageAccess access = PageAccess::Program);
     // 每个逻辑 CPU 最多执行一个计费 tick，返回各自实际执行的 PID，0 表示空闲。
     using CpuSample = std::array<int, ThreadScheduler::cpuCount>;
     CpuSample Step(bool roundRobin, int quantum, bool sequential = false);

@@ -171,7 +171,8 @@ bool MatchesProcessFilter(const ProcessInfo& process, std::string_view filter);
 std::vector<const ProcessInfo*> VisibleProcesses(const AppState& state);
 int VisibleProcessPosition(const AppState& state);
 ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error,
-                        int memoryUnits = 1);
+                        int memoryUnits = 1,
+                        KernelSession::PageAccess access = KernelSession::PageAccess::Program);
 void SyncKernelState(AppState& state);
 void RemoveProcess(AppState& state, int pid);
 void MoveProcessSelection(AppState& state, int delta);

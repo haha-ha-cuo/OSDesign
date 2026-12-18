@@ -298,10 +298,12 @@ void StartSystemDemo(AppState& state) {
     auto& resources = state.kernel->resources().emplace(ResourceManager::Quantities{3},
                                                         ResourceManager::Policy::Banker);
     std::string error;
-    auto* first = AddProcess(state, "P1", "/examples/task_a.txt", error, 4);
+    const auto access = KernelSession::PageAccess::ExplicitOnly;
+    auto* first = AddProcess(state, "P1", "/examples/task_a.txt", error, 4, access);
     if (!first) throw std::invalid_argument("task_a.txt：" + error);
     resources.registerProcess(first->pid, {3});
-    auto* second = AddProcess(state, "P2", "/examples/task_b.txt", error, kSystemSenderPages);
+    auto* second =
+        AddProcess(state, "P2", "/examples/task_b.txt", error, kSystemSenderPages, access);
     if (!second) throw std::invalid_argument("task_b.txt：" + error);
     resources.registerProcess(second->pid, {2});
     SelectProcess(state, 1);
@@ -403,7 +405,7 @@ int VisibleProcessPosition(const AppState& state) {
 }
 
 ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std::string& error,
-                        int memoryUnits) {
+                        int memoryUnits, KernelSession::PageAccess access) {
     const auto* file = FindFile(state, path);
     if (!file || file->directory || file->kind != "程序") {
         error = "程序文件不存在或类型错误";
@@ -415,7 +417,7 @@ ProcessInfo* AddProcess(AppState& state, std::string name, std::string path, std
         error = FileStatusText(status);
         return nullptr;
     }
-    const int pid = state.kernel->Create(name, path, source, error, memoryUnits);
+    const int pid = state.kernel->Create(name, path, source, error, memoryUnits, access);
     SyncKernelState(state);
     if (!pid) return nullptr;
     state.processFilter.clear();

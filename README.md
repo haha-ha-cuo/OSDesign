@@ -142,7 +142,9 @@ cmake --build build -j
 
 终端输入 `help` 查看入口，`help thread/demo/fs/ipc/pipe/resource/mem/memlab/disk`（选一个主题）查看参数。
 默认私有主存采用请求分页，共 16 个单元，每页 1 个单元，PCB 表有 32 个槽位。
-创建进程时只建立逻辑映射。活动监视器按实际驻留量统计，尚未读写私有页时可以显示 0。
+普通程序装载时调入第 0 页，其余页按需调入。第 0 页若被置换，进程下次取指时会重新调入。
+活动监视器显示实际驻留量，初始 4 个进程各占 1 个单元，共占 25%。
+`demo system`、`demo demand` 和 `demo pressure` 创建进程时只建页表，随后按演示步骤访问内存。
 `mem translate <PID> <偏移>` 只查映射，`mem read`、`mem write` 在缺页时调入页面。
 `mem partitions` 显示驻留分区，`mem stats` 显示当前内核累计缺页、置换和写回次数。
 第 17 个进程可以在不挂起旧进程的情况下创建。主存已满且需要新页时，按全局 FIFO 换出最早调入的页，脏页写入模拟后备存储。

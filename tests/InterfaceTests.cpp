@@ -177,7 +177,7 @@ void TestMonitorClicks() {
     Require(app.state().running, "运行按钮未生效");
     ClickLabel(app, " || ");
     Require(!app.state().running && interface::SelectedProcess(app.state())->state == "就绪" &&
-                app.state().memoryUsedUnits == 0 &&
+                app.state().memoryUsedUnits == 4 &&
                 app.state().kernel->readyPids() == std::deque<int>({1, 2, 3, 4}),
             "暂停模拟应只停止自动推进，不应挂起进程或释放主存");
     const int tick = app.state().tick;
@@ -598,7 +598,7 @@ void TestUiReadyQueueChanges() {
     Require(!monitor.OnEvent(state, ftxui::Event::Character('s')) &&
                 !monitor.OnEvent(state, ftxui::Event::Character('w')) &&
                 state.kernel->readyPids() == std::deque<int>({1, 2, 3}) &&
-                state.memoryUsedUnits == 0 && state.logs.size() == logCount,
+                state.memoryUsedUnits == 3 && state.logs.size() == logCount,
             "已移除的手动挂起和激活快捷键不应改变进程状态");
     interface::AdvanceTick(state);
     Require(state.kernel->readyPids() == std::deque<int>({2, 3}) && state.kernel->sliceUsed() == 1,
@@ -796,7 +796,7 @@ int main() {
         Require(state.cwd == "/examples", "默认目录错误");
         Require(interface::SelectedFile(state)->name == "producer.txt", "默认选中文件错误");
         Require(interface::CpuPercent(state) == 0, "CPU 采样窗口占用率错误");
-        Require(interface::MemoryPercent(state) == 0, "内存占用率错误");
+        Require(interface::MemoryPercent(state) == 25, "默认四个进程装载后应占用 25% 主存");
         Require(state.cpuBusyWindow.empty(), "启动前不应有伪造的 CPU 采样");
         Require(state.cpuUsageHistory.empty(), "演示数据的 CPU 历史与摘要不一致");
 
