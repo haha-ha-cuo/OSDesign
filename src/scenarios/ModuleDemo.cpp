@@ -205,6 +205,65 @@ void RunModuleDemo(AppState& state, std::string_view name) {
     }
 }
 
+std::vector<KernelSession::Event> RunSystemMemoryStep(KernelSession& kernel, int pid) {
+    const auto& entry = kernel.entries().at(pid);
+    const auto& pcb = *entry.process.pcb;
+    const bool receiver = pid == 1 && entry.path == "/examples/task_a.txt";
+    const bool sender = pid == 2 && entry.path == "/examples/task_b.txt";
+    if (pcb.state == PCB::END || (!receiver && !sender)) return {};
+
+    auto& dram = kernel.memory();
+    const auto& memory = dram.privateMemory();
+    std::vector<KernelSession::Event> events;
+    const auto record = [&](std::string action, std::string result) {
+        events.push_back({kernel.tick(), pid, std::move(result), std::move(action)});
+    };
+
+    // 两个程序首次运行时分别访问接收缓冲区和发送方工作区，批量读取合并为一行。
+    if (pcb.CPUTime == 1) {
+        const int pages = receiver ? 1 : kSystemSenderPages;
+        const auto before = memory.stats();
+        for (int page = 0; page < pages; ++page)
+            dram.readPrivate(pid, page);
+        const auto after = memory.stats();
+        record(receiver ? "读页 0" : "读页 0~" + std::to_string(pages - 1),
+               "缺页 " + std::to_string(after.faults - before.faults) + " 次，主存 " +
+                   std::to_string(kernel.memoryUsed()) + "/" +
+                   std::to_string(Dram::privateMemoryUnits));
+        return events;
+    }
+
+    // 仅在接收后的计算完成时处理消息，提前投递与阻塞唤醒都使用实际收到的值。
+    const auto pc = pcb.programCounter;
+    const auto& code = entry.process.programs;
+    if (!receiver || pcb.instructionRemainingTicks || pc < 2 ||
+        code[pc - 2].type != Instruction::RECV || code[pc - 1].type != Instruction::COMPUTE)
+        return {};
+
+    const auto access = [&](int page, bool write) {
+        const auto before = memory.stats();
+        int value = pcb.lastReadValue;
+        if (write) dram.writePrivate(pid, page, value);
+        else
+            value = dram.readPrivate(pid, page).value();
+        const auto after = memory.stats();
+        std::string result = after.faults == before.faults ? "命中" : "缺页";
+        if (after.evictions != before.evictions) {
+            const auto victim = *after.lastEvicted;
+            result += "，FIFO 换出 P" + std::to_string(victim.pid) + " 第 " +
+                      std::to_string(victim.page) + " 页";
+            if (after.writeBacks != before.writeBacks) result += "，脏页写回";
+        }
+        result += write ? "，写入 " : "，读回 ";
+        record((write ? "写页 " : "读页 ") + std::to_string(page), result + std::to_string(value));
+    };
+    // 命中不改变 FIFO 队列。读取新页后再访问消息页，验证写回的数据。
+    access(0, true);
+    access(1, false);
+    access(0, false);
+    return events;
+}
+
 void PrintSystemStep(AppState& state, const LogEntry& event) {
     AppendTerminal(state, StepLine(std::to_string(event.tick),
                                    event.process.empty() ? "系统" : event.process, event.action,
@@ -212,8 +271,10 @@ void PrintSystemStep(AppState& state, const LogEntry& event) {
 }
 
 void PrintSystemLog(AppState& state) {
-    if (state.systemDemo)
-        AppendTerminal(state, "系统运行  |  时间片 1，资源 3 份，最大需求 P1 为 3、P2 为 2");
+    if (state.systemDemo) {
+        AppendTerminal(state, "系统演示  |  RR 时间片 1，消息传递，请求分页与 FIFO 置换");
+        AppendTerminal(state, "银行家算法  |  资源 3 份，最大需求 P1 为 3、P2 为 2");
+    }
     AppendTerminal(state, StepLine("时刻", "进程", "指令或事件", "处理结果"));
     AppendTerminal(state, std::string(56, '-'));
     for (const auto& event : state.logs) {
@@ -261,11 +322,10 @@ void RunBankerDemo(AppState& state) {
     }
 }
 
-void PrintMemoryStats(AppState& state, const MemoryManager& memory) {
+std::string MemoryStatsText(const MemoryManager& memory) {
     const auto stats = memory.stats();
-    AppendTerminal(state, "缺页=" + std::to_string(stats.faults) +
-                              "  置换=" + std::to_string(stats.evictions) +
-                              "  写回=" + std::to_string(stats.writeBacks));
+    return "缺页=" + std::to_string(stats.faults) + "  置换=" + std::to_string(stats.evictions) +
+           "  写回=" + std::to_string(stats.writeBacks);
 }
 
 void RunFifoDemo(AppState& state) {
@@ -291,7 +351,7 @@ void RunFifoDemo(AppState& state) {
         rows[5].push_back(step == 0 ? "-" : std::to_string(*memory.read(1, page)));
     }
     PrintTable(state, rows);
-    PrintMemoryStats(state, memory);
+    AppendTerminal(state, MemoryStatsText(memory));
     const double rate = 100.0 * memory.stats().faults / pages.size();
     AppendTerminal(state, "访问 " + std::to_string(pages.size()) + " 次，缺页率 " +
                               PercentText(rate, 2) + "；第 0 页写入 42，重新读出 " +

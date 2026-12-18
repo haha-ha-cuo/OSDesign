@@ -32,10 +32,16 @@ public:
         std::optional<int> physical;
     };
 
+    struct ResidentPage {
+        int pid;
+        int page;
+    };
+
     struct Stats {
         int faults = 0; // 成功处理的缺页次数
         int evictions = 0; // 换出的页数
         int writeBacks = 0; // 脏页写回次数
+        std::optional<ResidentPage> lastEvicted; // 最近一次置换的进程与逻辑页号
     };
 
     // 每个模拟单元存放一个 int。分页容量必须是页大小的整数倍，swapUnits 仅用于整进程交换。
@@ -67,11 +73,6 @@ private:
         std::optional<int> base{}; // 未驻留时为空
         std::vector<int> backing{};
         bool dirty = false;
-    };
-
-    struct ResidentPage {
-        int pid;
-        int page;
     };
 
     std::optional<int> reserve(std::vector<Partition>& partitions, int pid, int units) const;

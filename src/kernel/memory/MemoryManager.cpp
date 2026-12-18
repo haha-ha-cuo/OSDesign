@@ -227,5 +227,6 @@ void MemoryManager::evictOldest() {
     freeRegion(*region.base);
     region.base.reset();
     residentOrder_.pop_front();
+    stats_.lastEvicted = oldest;
     ++stats_.evictions;
 }

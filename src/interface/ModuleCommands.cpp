@@ -392,7 +392,7 @@ void MemoryCommand(AppState& state, Arguments& args, bool lab) {
     const auto& memory = lab ? *state.memoryLab : dram.privateMemory();
     if (op == "stats") {
         args.end();
-        PrintMemoryStats(state, memory);
+        AppendTerminal(state, MemoryStatsText(memory));
         return;
     }
     if (op == "partitions") {
@@ -538,7 +538,7 @@ void PrintModuleHelp(AppState& state, std::string_view module) {
           "demo ordered  有序申请预防死锁",
           "demo banker   银行家算法、安全序列与重试",
           "demo deadlock 死锁检测、解除与资源回收",
-          "demo system   重置当前进程，自动演示资源申请、消息收发和主存回收",
+          "demo system   重置进程，演示银行家算法、消息传递、请求分页与 FIFO 置换",
           "demo log 查看运行过程；resource table 查看资源；mem partitions 查看主存",
           "thread add <PID> <入口地址>  复用进程代码，地址从 0 开始",
           "thread list <PID>  查看用户线程、内核线程和逻辑 CPU 的映射",

@@ -302,9 +302,14 @@ void TestSystemDemo() {
             "联动演示应先建页表，首次私有读写前不占主存");
     Command(state, "mem partitions");
     LastContains(state, "已用 0  空闲 16");
-    Command(state, "mem write 1 3 42");
-    Require(state.memoryUsedUnits == 1, "首次写入只调入一页");
-    Command(state, "tick 3");
+    const auto& memory = state.kernel->memory().privateMemory();
+    Command(state, "tick");
+    Require(state.memoryUsedUnits == 1 && memory.read(1, 0) == 0 && !memory.read(2, 0),
+            "P1 首次运行只调入一页");
+    Command(state, "tick 2");
+    Require(state.memoryUsedUnits == 16 && memory.stats().faults == 16 &&
+                !memory.stats().lastEvicted && memory.translate(1, 0) != memory.translate(2, 0),
+            "两个进程的私有页应填满主存且尚未置换");
     const auto& bank = *state.kernel->resources();
     const auto& first = *FindProcess(state, 1);
     Require(first.state == "阻塞" && first.wait == PCB::Wait::Unsafe && first.pc == 2 &&
@@ -326,7 +331,14 @@ void TestSystemDemo() {
             "SEND 应直接完成等待中的 RECV");
     Command(state, "ipc recv 1");
     LastContains(state, "WouldBlock");
-    Command(state, "tick 3");
+    Command(state, "tick");
+    const auto stats = memory.stats();
+    Require(stats.faults == 18 && stats.evictions == 2 && stats.writeBacks == 1 &&
+                stats.lastEvicted && stats.lastEvicted->pid == 2 && stats.lastEvicted->page == 0 &&
+                !memory.read(2, 0) && memory.read(1, 0) == 42 && memory.read(1, 1) == 0 &&
+                first.memoryUnits == 2 && FindProcess(state, 2)->memoryUnits == 14,
+            "消息页命中后仍应首先换出，重新调入后应保留消息并换出 P2 的第 0 页");
+    Command(state, "tick 2");
     Require(first.state == "结束" && first.exitCode == 0 && first.cpuTime == 5 &&
                 FindProcess(state, 2)->state == "结束" && bank.table().empty() &&
                 bank.available()[0] == 3 && state.memoryUsedUnits == 0 &&
@@ -335,6 +347,12 @@ void TestSystemDemo() {
     Require(!state.running && !state.systemDemo, "联动演示未自动结束");
     Command(state, "demo log");
     LastContains(state, "可用资源 3 份，空闲主存 16 单元");
+    Command(state, "mem stats");
+    LastContains(state, "缺页=18  置换=2  写回=1");
+    Command(state, "demo system");
+    Require(state.memoryUsedUnits == 0 &&
+                state.kernel->memory().privateMemory().stats().faults == 0,
+            "重跑演示应重置页表与统计");
 }
 
 void TestExternalWakeup() {
@@ -361,6 +379,9 @@ void TestExternalWakeup() {
     Command(state, "tick 3");
     Require(FindProcess(state, 1)->lastReadValue == -7 && FindProcess(state, 1)->state == "就绪",
             "RECV 应直接读取队列中已有的消息");
+    Command(state, "tick 2");
+    Require(state.kernel->memory().privateMemory().read(1, 0) == -7,
+            "换回的消息页应保存实际收到的消息");
 }
 
 void TestDemandMemoryCommands() {

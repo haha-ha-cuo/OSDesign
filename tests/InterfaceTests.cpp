@@ -406,10 +406,13 @@ void TestDemoDisplay() {
     app.OnAnimation(finish);
     Require(!app.state().running && app.state().tick == 10, "运行结束应自动停止时钟");
     const auto log = RenderElement(app.OnRender(), 80, 24);
-    RequireContains(log, "指令或事件", "运行表头");
-    RequireContains(log, "建立页表，逻辑 4 单元", "联动日志开头");
+    RequireContains(start, "指令或事件", "运行表头");
     RequireContains(log, "收到消息 42", "联动日志唤醒");
-    RequireContains(log, "回收页表，释放主存 0 单元", "联动日志结尾");
+    RequireContains(log, "命中，写入 42", "接收消息后写入私有页");
+    RequireContains(log, "FIFO 换出 P1 第 0 页，脏页写回", "最早调入的消息页被换出");
+    RequireContains(log, "FIFO 换出 P2 第 0 页，读回 42", "重新调入消息页");
+    RequireContains(log, "回收页表，释放主存 2 单元", "联动日志结尾");
+    RequireContains(log, "缺页=18  置换=2  写回=1", "联动分页统计");
     RequireContains(log, "空闲主存 16 单元", "资源回收结果");
     Require(log.find("RELEASE 2") < log.find("资源申请获批") &&
                 log.find("RECV") < log.find("邮箱为空") &&

@@ -235,7 +235,11 @@ void SyncKernelState(AppState& state) {
 void AdvanceTick(AppState& state) {
     const auto sample =
         state.kernel->Step(state.policy == SchedulePolicy::Rr, state.timeQuantum, state.systemDemo);
+    std::vector<KernelSession::Event> memoryEvents;
+    if (state.systemDemo && sample[0]) memoryEvents = RunSystemMemoryStep(*state.kernel, sample[0]);
     SyncKernelState(state);
+    for (auto& event : memoryEvents)
+        AppendEvent(state, std::move(event));
     for (auto& process : state.processes) {
         if (process.threadCount == 0) continue;
         process.cpuWindow.push_back(static_cast<double>(std::ranges::count(sample, process.pid)) /
@@ -253,6 +257,9 @@ void AdvanceTick(AppState& state) {
         if (finished) {
             const auto free = state.memoryTotalUnits - state.memoryUsedUnits;
             const auto available = state.kernel->resources()->available()[0];
+            AppendEvent(state,
+                        {state.tick, 0, MemoryStatsText(state.kernel->memory().privateMemory()),
+                         "分页统计"});
             AppendEvent(state, {state.tick, 0,
                                 "可用资源 " + std::to_string(available) + " 份，空闲主存 " +
                                     std::to_string(free) + " 单元",
@@ -294,7 +301,7 @@ void StartSystemDemo(AppState& state) {
     auto* first = AddProcess(state, "P1", "/examples/task_a.txt", error, 4);
     if (!first) throw std::invalid_argument("task_a.txt：" + error);
     resources.registerProcess(first->pid, {3});
-    auto* second = AddProcess(state, "P2", "/examples/task_b.txt", error, 3);
+    auto* second = AddProcess(state, "P2", "/examples/task_b.txt", error, kSystemSenderPages);
     if (!second) throw std::invalid_argument("task_b.txt：" + error);
     resources.registerProcess(second->pid, {2});
     SelectProcess(state, 1);
